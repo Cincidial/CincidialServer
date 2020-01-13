@@ -50,14 +50,14 @@ function externalConnectionHandler(req, res)
 	const socketVersionIsSupported = req.headers['sec-websocket-version'].match(/^13/) !== null;
 	if (!socketVersionIsSupported)
 	{
-		res.stausCode = 400;
+		res.statusCode = 400;
 		res.setHeader('Sec-WebSocket-Version', '13');
 		res.end();
 
 		return;
 	}
 
-	res.stausCode = 101;
+	res.statusCode = 101;
 	res.setHeader('Connection', 'Upgrade');
 	res.setHeader('Upgrade', 'websocket');
 	res.setHeader('Sec-WebSocket-Version', '13');
