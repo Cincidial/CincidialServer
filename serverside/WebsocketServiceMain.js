@@ -51,15 +51,16 @@ function externalConnectionHandler(req, res)
 	if (!socketVersionIsSupported)
 	{
 		res.stausCode = 400;
-		res.setHeader('sec-websocket-version', '13');
+		res.setHeader('Sec-WebSocket-Version', '13');
 		res.end();
 
 		return;
 	}
 
 	res.stausCode = 101;
-	res.setHeader('upgrade', 'websocket');
 	res.setHeader('Connection', 'Upgrade');
+	res.setHeader('Upgrade', 'websocket');
+	res.setHeader('Sec-WebSocket-Version', '13');
 	res.setHeader('Sec-WebSocket-Accept', deriveSecWebsocketAccept(req));
 	res.end();
 }
@@ -71,6 +72,6 @@ function internalConnectionHandler(req, res)
 
 function deriveSecWebsocketAccept(req)
 {
-	const concatenatedKey = req.headers['sec-websocket-key'] + webSocketGUID;
+	const concatenatedKey = req.headers['sec-websocket-key'].trim() + webSocketGUID;
 	return Crypto.createHash('sha1').update(concatenatedKey).digest('base64');
 }
