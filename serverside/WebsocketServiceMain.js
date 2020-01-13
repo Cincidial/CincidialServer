@@ -11,5 +11,5 @@ var activeConnections = [];
 
 function connectionHandler(req, res)
 {
-	console.log(req.headers);
+	console.log(req);
 }
