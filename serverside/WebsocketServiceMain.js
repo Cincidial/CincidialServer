@@ -2,7 +2,6 @@ const Http = require('http');
 const Crypto = require('crypto');
 
 const HttpResponseBuilder = require('./HttpResponseBuilder');
-const LinkedList = require('./LinkedList.js');
 
 const originRegex = /^https:\/\/184.64.19.165/;
 const webSocketGUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
