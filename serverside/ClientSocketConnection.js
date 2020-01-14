@@ -23,10 +23,10 @@ class ClientSocketConnection
 		this.socket = socket;
 		this.connectionIndex = connectionIndex;
 
-		this.socket.on('end', onEndHandler);
-		this.socket.on('data', onDataHandler);
-		this.socket.on('timeout', onTimeoutHandler);
-		this.socket.on('error', onErrorHandler);
+		this.socket.on('end', this.onEndHandler);
+		this.socket.on('data', this.onDataHandler);
+		this.socket.on('timeout', this.onTimeoutHandler);
+		this.socket.on('error', this.onErrorHandler);
 
 		//socket.setTimeout(timeoutDurationMs);
 	}
