@@ -11,7 +11,7 @@ const internalRequestServerPort = 3228;
 
 const externalRequestsServer = Http.createServer(externalConnectionHandler);
 externalRequestsServer.listen(externalRequestServerPort, hostname);
-server.on('upgrade', externalConnectionUpgradeHandler);
+externalRequestsServer.on('upgrade', externalConnectionUpgradeHandler);
 
 const internalRequestsServer = Http.createServer(internalConnectionHandler);
 internalRequestsServer.listen(internalRequestServerPort, hostname);
