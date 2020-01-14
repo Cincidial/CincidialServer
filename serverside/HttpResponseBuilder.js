@@ -1,6 +1,6 @@
 const newline = '\r\n';
 
-module.exports = class HttpResponseBuilder
+module.exports = class 
 {
 	statusCode;
 	statusCodeMeaning

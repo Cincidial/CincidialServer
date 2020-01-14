@@ -1,6 +1,8 @@
 const Http = require('http');
 const Crypto = require('crypto');
+
 const HttpResponseBuilder = require('./HttpResponseBuilder');
+const LinkedList = require('./LinkedList.js');
 
 const originRegex = /^https:\/\/184.64.19.165/;
 const webSocketGUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -16,17 +18,13 @@ externalRequestsServer.on('upgrade', externalConnectionUpgradeHandler);
 const internalRequestsServer = Http.createServer(internalConnectionHandler);
 internalRequestsServer.listen(internalRequestServerPort, hostname);
 
-// If the same instance of an app opens ANOTHER websocket the previous server side one will be reused
-var nextConnectionId = 0;
-var activeConnections = [];
-
 function externalConnectionHandler(req, res)
 {
-	res.stausCode = 403; 
+	res.statusCode = 403; 
 	res.end();
 }
 
-function externalConnectionUpgradeHandler(req, soc)
+function externalConnectionUpgradeHandler(req, socket)
 {
 	const validRequest = req.method !== null && req.method.match(/^GET/) !== null 
 						 && req.httpVersionMajor >= 1 
@@ -42,7 +40,7 @@ function externalConnectionUpgradeHandler(req, soc)
 		const responseBuilder = new HttpResponseBuilder(400, Http.STATUS_CODES[400]);
 		responseBuilder.setData('Ensure: GET with at least http 1.1; proper origin; upgrade, connection, and sec-websocket headers');
 
-		soc.end(responseBuilder.toHttpResponseString());
+		socket.end(responseBuilder.toHttpResponseString());
 		return;
 	}
 
@@ -51,7 +49,7 @@ function externalConnectionUpgradeHandler(req, soc)
 	{
 		const responseBuilder = new HttpResponseBuilder(403, Http.STATUS_CODES[403]);
 
-		soc.end(responseBuilder.toHttpResponseString());
+		socket.end(responseBuilder.toHttpResponseString());
 		return;
 	}
 
@@ -61,16 +59,18 @@ function externalConnectionUpgradeHandler(req, soc)
 		const responseBuilder = new HttpResponseBuilder(400, Http.STATUS_CODES[400]);
 		responseBuilder.addHeader('Sec-WebSocket-Version', '13');
 		
-		soc.end(responseBuilder.toHttpResponseString());
+		socket.end(responseBuilder.toHttpResponseString());
 		return;
 	}
+
+	ClientSocketConnection.trackConnection(socket);
 
 	const responseBuilder = new HttpResponseBuilder(101, Http.STATUS_CODES[101]);
 	responseBuilder.addHeader('Connection', 'Upgrade');
 	responseBuilder.addHeader('Upgrade', 'websocket');
 	responseBuilder.addHeader('Sec-WebSocket-Version', '13');
 	responseBuilder.addHeader('Sec-WebSocket-Accept', deriveSecWebsocketAccept(req));
-	soc.write(responseBuilder.toHttpResponseString());
+	socket.write(responseBuilder.toHttpResponseString());
 }
 
 function internalConnectionHandler(req, res)

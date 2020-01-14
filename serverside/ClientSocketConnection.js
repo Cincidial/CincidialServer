@@ -1,9 +1,59 @@
-const maxSuccessivePings = 3; // Once max pings are made (with returning pongs) with no in between transmissions the socket should close
+const maxSuccessivePings = 3; // Once max pings are made (with pongs) with no in between transmissions the socket should close
+const timeoutDurationMs = 60_000;
 
-module.exports = class ClientSocketConnection
+var nextConnectionIndex = 0;
+var connections = {};
+
+exports.trackConnection = (socket) =>
 {
-	connectionId;
+	connections[nextConnectionIndex] = new ClientSocketConnection(socket, nextConnectionIndex);
+	nextConnectionIndex++;
+}
+
+class ClientSocketConnection
+{
+	socket;
+	connectionIndex;
 
 	pingTimer;
-	successivePingCount = 0; // Number of pings without anything in between
+	successivePingCount = 0; // Number of pings (with pongs) without anything in between
+
+	constructor(socket, connectionIndex)
+	{
+		this.socket = socket;
+		this.connectionIndex = connectionIndex;
+
+		this.socket.on('end', onEndHandler);
+		this.socket.on('data', onDataHandler);
+		this.socket.on('timeout', onTimeoutHandler);
+		this.socket.on('error', onErrorHandler);
+
+		//socket.setTimeout(timeoutDurationMs);
+	}
+
+	end()
+	{
+		this.socket.end();
+		connections[this.connectionIndex] = undefined;
+	}
+
+	onEndHandler()
+	{
+
+	}
+
+	onDataHandler(data)
+	{
+		console.log(data);
+	}
+
+	onTimeoutHandler()
+	{
+		//socket.setTimeout(timeoutDurationMs);
+	}
+
+	onErrorHandler()
+	{
+
+	}
 }
