@@ -34,5 +34,7 @@ module.exports = class HttpResponseBuilder
 
 		httpResponseString += newline + newline;
 		httpResponseString += this.data;
+
+		return httpResponseString;
 	}
 }
