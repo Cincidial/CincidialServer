@@ -1,4 +1,4 @@
-const Buffer = require('buffer');
+const Buffer = require('buffer').Buffer;
 
 //////////////////////////////////////////////////////////////////
 // Bit Masks for RFC-6455 header
