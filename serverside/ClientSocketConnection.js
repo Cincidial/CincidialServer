@@ -1,5 +1,103 @@
-const maxSuccessivePings = 3; // Once max pings are made (with pongs) with no in between transmissions the socket should close
-const timeoutDurationMs = 60_000;
+const Buffer = require('buffer');
+
+//////////////////////////////////////////////////////////////////
+// Bit Masks for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+// Byte 0
+const BIT_MASK_FIN = 				0x01;
+const BIT_MASK_ALL_RSV = 			0x0E;
+const BIT_MASK_OP_CODE = 			0xF0;
+
+// Byte 1
+const BIT_MASK_MASK = 				0x01;
+const BIT_MASK_PAYLOAD_SMALL = 		0xFE;
+
+// Byte 2
+const BIT_MASK_PAYLOAD_LARGE_MSB = 	0x80;
+
+//////////////////////////////////////////////////////////////////
+// End Bit Masks for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////////////////
+// OP Codes for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+const OP_CODE_CONTINUATION = 		0x0;
+const OP_CODE_TEXT = 				0x1;
+const OP_CODE_BINARY = 				0x2;
+const OP_CODE_CLOSE = 				0x8;
+const OP_CODE_PING = 				0x9;
+const OP_CODE_PONG = 				0xA;
+
+//////////////////////////////////////////////////////////////////
+// End OP Codes for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////////////////
+// Specific Values for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+const BUFFER_HEADER_SMALL_SIZE = 				6;
+const BUFFER_HEADER_MEDIUM_SIZE = 				8;
+const BUFFER_HEADER_LARGE_SIZE = 				14;
+const BUFFER_HEADER_MEDIUM_INDICATOR_VALUE = 	126;
+const BUFFER_HEADER_LARGE_INDICATOR_VALUE = 	127;
+
+const BUFFER_SMALL_DATA_MASK_OFFSET = 			2;
+const BUFFER_MEDIUM_DATA_MASK_OFFSET  = 		4;
+const BUFFER_LARGE_DATA_MASK_OFFSET  = 			10;
+const BUFFER_DATA_MASK_SIZE = 					4;
+
+//////////////////////////////////////////////////////////////////
+// End Specific Values for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////////////////
+// Status Codes for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+const CODE_NORMAL = 							1000;
+const CODE_GOING_AWAY = 						1001;
+const CODE_PROTOCOL_ERROR = 					1002;
+const CODE_NOT_UNDERSTOOD_DATA_TYPE = 			1003;
+const CODE_RESERVED = 							1004;
+const CODE_RESERVED_NO_STATUS = 				1005;
+const CODE_RESERVED_NO_STATUS_ABNORMAL = 		1006;
+const CODE_INCONSISTENT_DATA = 					1007;
+const CODE_GENERIC_POLICY_VIOLATION = 			1008;
+const CODE_MESSAGE_TOO_BIG = 					1009;
+const CODE_CLIENT_EXTENSION_TERMINATION = 		1010; // Not used by server
+const CODE_UNEXPECTED_ERROR = 					1011;
+const CODE_RESERVED_TLS_HANDSHAKE_ERROR = 		1015;
+
+const CODE_BUF_NORMAL = 						Buffer.from('Normal closure');
+const CODE_BUF_GOING_AWAY = 					Buffer.from('Endpoint disappearing');
+const CODE_BUF_PROTOCOL_ERROR = 				Buffer.from('Protocol error');
+const CODE_BUF_NOT_UNDERSTOOD_DATA_TYPE = 		Buffer.from('Unable to accept data type provided');
+const CODE_BUF_INCONSISTENT_DATA = 				Buffer.from('Inconsistent data');
+const CODE_BUF_GENERIC_POLICY_VIOLATION = 		Buffer.from('Policy violation');
+const CODE_BUF_MESSAGE_TOO_BIG = 				Buffer.from('Message too big');
+const CODE_BUF_UNEXPECTED_ERROR = 				Buffer.from('Unexpected error');
+
+//////////////////////////////////////////////////////////////////
+// End Status Codes for RFC-6455 header
+//////////////////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////////////////
+// Maximums
+//////////////////////////////////////////////////////////////////
+
+const MAX_FRAMES = 				100;
+const MAX_TOTAL_DATA_SIZE = 	1e6;
+
+const MAX_PINGS = 				3; // Once max pings are made (with pongs) with no in between transmissions the socket should close
+const MAX_SOCKET_DURATION_MS = 	60_000;
+
+//////////////////////////////////////////////////////////////////
+// End Maximums
+//////////////////////////////////////////////////////////////////
 
 var nextConnectionIndex = 0;
 var connections = {};
@@ -15,45 +113,315 @@ class ClientSocketConnection
 	socket;
 	connectionIndex;
 
-	pingTimer;
-	successivePingCount = 0; // Number of pings (with pongs) without anything in between
+	isClientInClosingState = false;
+	isWaitingOnClientPong = false;
+	clientSuccessivePingPongCount = 0; // Number of pings (with pongs) without anything in between
+	serverToClientPingData = null;
+
+	isClientMessageUsingText;
+	clientMessageFrameCount;
+	clientMessageWithHeadersTotalSize;
+	clientMessageData;
 
 	constructor(socket, connectionIndex)
 	{
 		this.socket = socket;
 		this.connectionIndex = connectionIndex;
 
-		this.socket.on('end', this.onEndHandler);
-		this.socket.on('data', this.onDataHandler);
-		this.socket.on('timeout', this.onTimeoutHandler);
-		this.socket.on('error', this.onErrorHandler);
+		this.resetClientVariables();
 
-		//socket.setTimeout(timeoutDurationMs);
+		this.socket.on('end', this.onClientEndHandler);
+		this.socket.on('data', this.onClientDataHandler);
+		this.socket.on('timeout', this.onClientTimeoutHandler);
+		this.socket.on('error', this.onClientErrorHandler);
+
+		socket.setTimeout(MAX_SOCKET_DURATION_MS);
 	}
 
-	end()
+	resetClientVariables()
+	{
+		this.isClientMessageUsingText = false;
+		this.clientMessageFrameCount = 0;
+		this.clientMessageWithHeadersTotalSize = 0;
+		this.clientMessageData = Buffer.allocUnsafe(0);
+	}
+
+	sendClientData(data)
+	{
+		if (this.isClientInClosingState) return;
+	}
+
+	sendClientPing()
+	{
+		if (this.isClientInClosingState) return;
+
+		this.serverToClientPingData = Buffer.allocUnsafe(4);
+		this.serverToClientPingData.writeFloatBE(Math.random() * 102_233.0);
+
+		this.socket.write(generateFrame(true, OP_CODE_PING, 4, this.serverToClientPingData));
+	}
+
+	sendClientPong(data)
+	{
+		if (this.isClientInClosingState) return;
+
+		this.socket.write(generateFrame(true, OP_CODE_PONG, data.length, data));
+	}
+
+	endClient(code, codeBuf, isReactionToCloseFrame)
+	{
+		this.isClientInClosingState = true;
+
+		const buf = Buffer.allocUnsafe(2); // 2 Is always length of code
+		buf.writeUInt16BE(code);
+		buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
+
+		this.socket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
+
+		// Inform app of close
+
+		if (isReactionToCloseFrame)
+		{
+			this.closeClientSocket();
+		}
+	}
+
+	closeClientSocket()
 	{
 		this.socket.end();
 		connections[this.connectionIndex] = undefined;
 	}
 
-	onEndHandler()
+	sendAppData(data)
 	{
+		console.log(data.toString());
+		if (this.isClientInClosingState) return;
 
+		// App is a socket that I send and receive data from. App has a net.Server. NOT an http.Server
 	}
 
-	onDataHandler(data)
+	onClientEndHandler()
 	{
-		console.log(data);
+		// Inform app of close
 	}
 
-	onTimeoutHandler()
+	onClientDataHandler(data)
 	{
-		//socket.setTimeout(timeoutDurationMs);
+		if (buffer.length < BUFFER_HEADER_SMALL_SIZE)
+		{
+			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			return;
+		}
+
+		const opCode = data[0] & BIT_MASK_OP_CODE;
+		if (opCode === OP_CODE_TEXT || opCode === OP_CODE_BINARY || opCode === OP_CODE_CONTINUATION)
+		{
+			this.clientMessageFrameCount++;
+			this.clientMessageWithHeadersTotalSize += data.length;
+		}
+
+		if (this.clientMessageFrameCount >= MAX_FRAMES || this.clientMessageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
+		{
+			this.endClient(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+			return;
+		}
+
+		const hasRSV = data[0] & BIT_MASK_ALL_RSV !== 0;
+		if (hasRSV)
+		{
+			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			return;
+		}
+
+		const hasMask = data[1] & BIT_MASK_MASK === 0;
+		if (!hasMask)
+		{
+			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			return;
+		}
+
+		const payloadLengthSmall = data[1] & BIT_MASK_PAYLOAD_SMALL;
+		var acutalPayloadLength = payloadLengthSmall;
+		var dataMaskByteOffset = BUFFER_SMALL_DATA_MASK_OFFSET;
+
+		if (payloadLengthSmall == BUFFER_HEADER_MEDIUM_INDICATOR_VALUE)
+		{
+			if (buffer.length < BUFFER_HEADER_MEDIUM_SIZE)
+			{
+				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			acutalPayloadLength = data.readUInt16BE(2);
+			dataMaskByteOffset = BUFFER_MEDIUM_DATA_MASK_OFFSET;
+		}
+		else if (payloadLengthSmall == BUFFER_HEADER_LARGE_INDICATOR_VALUE)
+		{
+			if (buffer.length < BUFFER_HEADER_LARGE_SIZE)
+			{
+				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			const msbIsZero = data[2] & BIT_MASK_PAYLOAD_LARGE_MSB === 0;
+			if (!msbIsZero)
+			{
+				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			acutalPayloadLength = data.readBigUInt64BE(2);
+			dataMaskByteOffset = BUFFER_LARGE_DATA_MASK_OFFSET;
+		}
+
+		const headerSize = dataMaskByteOffset + BUFFER_DATA_MASK_SIZE;
+		const isLastFrame = data[0] & BIT_MASK_FIN === 1;
+		const applicationData = data.subarray(headerSize - 1);
+
+		const dataMaskKey = [];
+		dataMaskKey[0] = data.readUInt8(dataMaskByteOffset);
+		dataMaskKey[1] = data.readUInt8(dataMaskByteOffset + 1);
+		dataMaskKey[2] = data.readUInt8(dataMaskByteOffset + 2);
+		dataMaskKey[3] = data.readUInt8(dataMaskByteOffset + 3);
+
+		if (opCode === OP_CODE_TEXT || opCode === OP_CODE_BINARY)
+		{
+			if (isLastFrame && this.clientMessageFrameCount > 1)
+			{
+				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			this.isClientMessageUsingText = opCode == OP_CODE_TEXT;
+		}
+		else if (opCode === OP_CODE_CLOSE)
+		{
+			if (this.isClientInClosingState)
+			{
+				this.closeClientSocket();
+			}
+
+			if (applicationData.length > 0)
+			{
+				if (applicationData.length < 2)
+				{
+					this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				}
+
+				const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
+				const code = unmaskedData.readUInt16BE(0);
+				const codeBuf = unmaskedData.subarray(2);
+
+				this.endClient(code, codeBuf, true);
+				return;
+			}
+
+			this.endClient(CODE_NORMAL, CODE_BUF_NORMAL, true);
+			return;
+		}
+		else if (opCode === OP_CODE_PING)
+		{
+			this.sendClientPong(unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
+			return;
+		}
+		else if (opCode === OP_CODE_PONG)
+		{
+			this.isWaitingOnClientPong = false;
+
+			const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
+			if (serverToClientPingData.compare(unmaskedData) != 0)
+			{
+				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			}
+
+			return;
+		}
+		else if (opCode !== OP_CODE_CONTINUATION)
+		{
+			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			return;
+		}
+
+		const unmaskedData = this.unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
+		const totalLength = this.clientMessageData.length + payloadLength;
+		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
+
+		if (isLastFrame) 
+		{
+			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
+			{
+				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			this.sendAppData();
+			this.resetClientVariables();
+		}
 	}
 
-	onErrorHandler()
+	onClientTimeoutHandler()
 	{
+		if (this.isClientInClosingState)
+		{
+			this.closeClientSocket();
+		}
 
+		socket.setTimeout(MAX_SOCKET_DURATION_MS);
+
+		if (this.isWaitingOnClientPong)
+		{
+			this.endClient(CODE_GOING_AWAY, CODE_BUF_GOING_AWAY, false);
+		}
+		else
+		{
+			this.isWaitingOnClientPong = true;
+			this.sendClientPing();
+		}
 	}
+
+	onClientErrorHandler(e)
+	{
+		console.error(`Client Error: ${e.name} :: ${e.message}`);
+	}
+}
+
+function unmaskData(data, dataLength, dataMaskKey)
+{
+	var unmaskedData = Buffer.allocUnsafe(dataLength);
+
+	for (var i = 0; i < dataLength; i++)
+	{
+		unmaskedData[i] = data[i] ^ dataMaskKey[i & 4];
+	}
+
+	return unmaskedData;
+}
+
+function generateFrame(isLastFrame, opCode, payloadLength, payload)
+{
+	const header = Buffer.allocUnsafe(2);
+	header.writeUInt8((opCode << 4) | (isLastFrame ? 0x01 : 0));
+
+	if (payloadLength > 65_535)
+	{
+		const payloadLengthBuf = Buffer.allocUnsafe(8);
+		payloadLengthBuf.writeBigUInt64BE(payloadLength);
+
+		header.writeUInt8(254, 1);
+		header = Buffer.concat([header, payloadLengthBuf], 10);
+	}
+	else if (payloadLength > 125)
+	{
+		const payloadLengthBuf = Buffer.allocUnsafe(2);
+		payloadLengthBuf.writeUInt16BE(payloadLength);
+
+		header.writeUInt8(252, 1);
+		header = Buffer.concat([header, payloadLengthBuf], 4);
+	}
+	else
+	{
+		header.writeUInt8(payloadLength << 1, 1);
+	}
+
+	return Buffer.concat([header, payload]);
 }

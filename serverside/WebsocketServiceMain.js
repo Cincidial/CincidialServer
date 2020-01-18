@@ -8,23 +8,19 @@ const originRegex = /^https:\/\/184.64.19.165/;
 const webSocketGUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 const hostname = '127.0.0.1';
-const externalRequestServerPort = 3230;
-const internalRequestServerPort = 3228;
+const port = 3230;
 
-const externalRequestsServer = Http.createServer(externalConnectionHandler);
-externalRequestsServer.listen(externalRequestServerPort, hostname);
-externalRequestsServer.on('upgrade', externalConnectionUpgradeHandler);
+const server = Http.createServer(connectionHandler);
+server.listen(port, hostname);
+server.on('upgrade', connectionUpgradeHandler);
 
-const internalRequestsServer = Http.createServer(internalConnectionHandler);
-internalRequestsServer.listen(internalRequestServerPort, hostname);
-
-function externalConnectionHandler(req, res)
+function connectionHandler(req, res)
 {
 	res.statusCode = 403; 
 	res.end();
 }
 
-function externalConnectionUpgradeHandler(req, socket)
+function connectionUpgradeHandler(req, socket)
 {
 	const validRequest = req.method !== null && req.method.match(/^GET/) !== null 
 						 && req.httpVersionMajor >= 1 
@@ -63,19 +59,15 @@ function externalConnectionUpgradeHandler(req, socket)
 		return;
 	}
 
-	ClientSocketConnection.trackConnection(socket);
-
 	const responseBuilder = new HttpResponseBuilder(101, Http.STATUS_CODES[101]);
 	responseBuilder.addHeader('Connection', 'Upgrade');
 	responseBuilder.addHeader('Upgrade', 'websocket');
 	responseBuilder.addHeader('Sec-WebSocket-Version', '13');
 	responseBuilder.addHeader('Sec-WebSocket-Accept', deriveSecWebsocketAccept(req));
-	socket.write(responseBuilder.toHttpResponseString());
-}
+	const httpResponse = responseBuilder.toHttpResponseString();
 
-function internalConnectionHandler(req, res)
-{
-
+	ClientSocketConnection.trackConnection(socket);
+	socket.write(httpResponse);
 }
 
 function deriveSecWebsocketAccept(req)
