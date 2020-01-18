@@ -207,7 +207,7 @@ class ClientSocketConnection
 
 	onClientDataHandler(data)
 	{
-		if (buffer.length < BUFFER_HEADER_SMALL_SIZE)
+		if (data.length < BUFFER_HEADER_SMALL_SIZE)
 		{
 			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
@@ -246,7 +246,7 @@ class ClientSocketConnection
 
 		if (payloadLengthSmall == BUFFER_HEADER_MEDIUM_INDICATOR_VALUE)
 		{
-			if (buffer.length < BUFFER_HEADER_MEDIUM_SIZE)
+			if (data.length < BUFFER_HEADER_MEDIUM_SIZE)
 			{
 				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
@@ -257,7 +257,7 @@ class ClientSocketConnection
 		}
 		else if (payloadLengthSmall == BUFFER_HEADER_LARGE_INDICATOR_VALUE)
 		{
-			if (buffer.length < BUFFER_HEADER_LARGE_SIZE)
+			if (data.length < BUFFER_HEADER_LARGE_SIZE)
 			{
 				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
