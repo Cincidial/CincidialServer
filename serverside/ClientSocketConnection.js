@@ -170,6 +170,7 @@ class ClientSocketConnection
 
 	endClient(code, codeBuf, isReactionToCloseFrame)
 	{
+		console.log(`code: ${code} :: ${codeBuf.toString()}`);
 		this.isClientInClosingState = true;
 
 		var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
