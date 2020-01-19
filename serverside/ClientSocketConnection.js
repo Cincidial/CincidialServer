@@ -357,14 +357,16 @@ class ClientSocketConnection
 		}
 
 		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
+		console.log(unmaskedData);
 		const totalLength = this.clientMessageData.length + acutalPayloadLength;
 		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
+		console.log(this.clientMessageData);
 
 		if (isLastFrame) 
 		{
 			console.log(this.clientMessageData);
 			console.log(this.clientMessageData.toString('utf8'));
-			
+
 			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
 			{
 				console.log("Error: Text frames with non utf8 data");
