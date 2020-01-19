@@ -5,13 +5,13 @@ const Buffer = require('buffer').Buffer;
 //////////////////////////////////////////////////////////////////
 
 // Byte 0
-const BIT_MASK_FIN = 				0x01;
-const BIT_MASK_ALL_RSV = 			0x0E;
-const BIT_MASK_OP_CODE = 			0xF0;
+const BIT_MASK_FIN = 				0x80;
+const BIT_MASK_ALL_RSV = 			0x70;
+const BIT_MASK_OP_CODE = 			0x0F;
 
 // Byte 1
-const BIT_MASK_MASK = 				0x01;
-const BIT_MASK_PAYLOAD_SMALL = 		0xFE;
+const BIT_MASK_MASK = 				0x80;
+const BIT_MASK_PAYLOAD_SMALL = 		0x7F;
 
 // Byte 2
 const BIT_MASK_PAYLOAD_LARGE_MSB = 	0x80;
@@ -210,7 +210,7 @@ class ClientSocketConnection
 	onClientDataHandler(data)
 	{
 		console.log(data);
-		
+
 		if (data.length < BUFFER_HEADER_SMALL_SIZE)
 		{
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
