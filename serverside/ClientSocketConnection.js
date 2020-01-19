@@ -92,7 +92,7 @@ const MAX_FRAMES = 				100;
 const MAX_TOTAL_DATA_SIZE = 	1e6;
 
 const MAX_PINGS = 				3; // Once max pings are made (with pongs) with no in between transmissions the socket should close
-const MAX_SOCKET_DURATION_MS = 	1000;
+const MAX_SOCKET_DURATION_MS = 	60_000;
 
 //////////////////////////////////////////////////////////////////
 // End Maximums
@@ -133,7 +133,6 @@ class ClientSocketConnection
 		this.socket.on('data', (data) => this.onClientDataHandler.call(this, data));
 		this.socket.on('timeout', () => this.onClientTimeoutHandler.call(this));
 		this.socket.on('error', (e) => this.onClientErrorHandler.call(this, e));
-		this.socket.on('close', () => console.log('Client close'));
 
 		this.socket.setTimeout(MAX_SOCKET_DURATION_MS);
 	}
@@ -190,6 +189,7 @@ class ClientSocketConnection
 
 	closeClientSocket()
 	{
+		console.log('Self close');
 		this.socket.end();
 		connections[this.connectionIndex] = undefined;
 	}
@@ -203,7 +203,6 @@ class ClientSocketConnection
 
 	onClientEndHandler()
 	{
-		console.log('Client end');
 		// Inform app of close
 	}
 
