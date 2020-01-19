@@ -48,7 +48,6 @@ const BUFFER_HEADER_LARGE_INDICATOR_VALUE = 	127;
 const BUFFER_SMALL_DATA_MASK_OFFSET = 			2;
 const BUFFER_MEDIUM_DATA_MASK_OFFSET  = 		4;
 const BUFFER_LARGE_DATA_MASK_OFFSET  = 			10;
-const BUFFER_DATA_MASK_SIZE = 					4;
 
 //////////////////////////////////////////////////////////////////
 // End Specific Values for RFC-6455 header
@@ -245,6 +244,7 @@ class ClientSocketConnection
 		}
 
 		const payloadLengthSmall = data[1] & BIT_MASK_PAYLOAD_SMALL;
+		var headerSize = BUFFER_HEADER_SMALL_SIZE;
 		var acutalPayloadLength = payloadLengthSmall;
 		var dataMaskByteOffset = BUFFER_SMALL_DATA_MASK_OFFSET;
 
@@ -257,6 +257,7 @@ class ClientSocketConnection
 				return;
 			}
 
+			headerSize = BUFFER_HEADER_MEDIUM_SIZE;
 			acutalPayloadLength = data.readUInt16BE(2);
 			dataMaskByteOffset = BUFFER_MEDIUM_DATA_MASK_OFFSET;
 		}
@@ -277,11 +278,11 @@ class ClientSocketConnection
 				return;
 			}
 
+			headerSize = BUFFER_HEADER_LARGE_SIZE;
 			acutalPayloadLength = data.readBigUInt64BE(2);
 			dataMaskByteOffset = BUFFER_LARGE_DATA_MASK_OFFSET;
 		}
 
-		const headerSize = dataMaskByteOffset + BUFFER_DATA_MASK_SIZE;
 		const isLastFrame = (data[0] & BIT_MASK_FIN) !== 0;
 		const applicationData = data.subarray(headerSize - 1);
 
@@ -355,6 +356,7 @@ class ClientSocketConnection
 			return;
 		}
 
+		console.log(data);
 		console.log(applicationData);
 		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
 		const totalLength = this.clientMessageData.length + acutalPayloadLength;
