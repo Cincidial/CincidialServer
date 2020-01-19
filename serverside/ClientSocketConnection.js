@@ -232,7 +232,6 @@ class ClientSocketConnection
 		}
 
 		const hasRSV = (data[0] & BIT_MASK_ALL_RSV) !== 0;
-		console.log(data[0] & BIT_MASK_ALL_RSV);
 		if (hasRSV)
 		{
 			console.log("Error: has RSV");
@@ -240,7 +239,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		const hasMask = (data[1] & BIT_MASK_MASK) === 0;
+		const hasMask = (data[1] & BIT_MASK_MASK) === 1;
 		if (!hasMask)
 		{
 			console.log("Error: does not have mask");
