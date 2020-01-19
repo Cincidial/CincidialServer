@@ -284,7 +284,7 @@ class ClientSocketConnection
 		}
 
 		const isLastFrame = (data[0] & BIT_MASK_FIN) !== 0;
-		const applicationData = data.subarray(headerSize - 1);
+		const applicationData = data.subarray(headerSize);
 
 		const dataMaskKey = [];
 		dataMaskKey[0] = data.readUInt8(dataMaskByteOffset);
