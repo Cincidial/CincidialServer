@@ -218,7 +218,7 @@ class ClientSocketConnection
 		}
 
 		const opCode = data[0] & BIT_MASK_OP_CODE;
-		if (opCode === OP_CODE_TEXT || opCode === OP_CODE_BINARY || opCode === OP_CODE_CONTINUATION)
+		if (opCode == OP_CODE_TEXT || opCode == OP_CODE_BINARY || opCode == OP_CODE_CONTINUATION)
 		{
 			this.clientMessageFrameCount++;
 			this.clientMessageWithHeadersTotalSize += data.length;
@@ -231,8 +231,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		const hasRSV = data[0] & BIT_MASK_ALL_RSV !== 0;
-		console.log(data[0] & BIT_MASK_ALL_RSV);
+		const hasRSV = data[0] & BIT_MASK_ALL_RSV != 0;
 		if (hasRSV)
 		{
 			console.log("Error: has RSV");
@@ -240,7 +239,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		const hasMask = data[1] & BIT_MASK_MASK === 0;
+		const hasMask = data[1] & BIT_MASK_MASK == 0;
 		if (!hasMask)
 		{
 			console.log("Error: does not have mask");
@@ -273,7 +272,7 @@ class ClientSocketConnection
 				return;
 			}
 
-			const msbIsZero = data[2] & BIT_MASK_PAYLOAD_LARGE_MSB === 0;
+			const msbIsZero = data[2] & BIT_MASK_PAYLOAD_LARGE_MSB == 0;
 			if (!msbIsZero)
 			{
 				console.log("Error: Large buffer MSB is no zero");
@@ -365,7 +364,7 @@ class ClientSocketConnection
 
 		if (isLastFrame) 
 		{
-			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
+			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) != -1)
 			{
 				console.log("Error: Text frames with non utf8 data");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
