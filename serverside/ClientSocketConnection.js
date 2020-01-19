@@ -231,7 +231,8 @@ class ClientSocketConnection
 			return;
 		}
 
-		const hasRSV = data[0] & BIT_MASK_ALL_RSV != 0;
+		const hasRSV = (data[0] & BIT_MASK_ALL_RSV) !== 0;
+		console.log(data[0] & BIT_MASK_ALL_RSV);
 		if (hasRSV)
 		{
 			console.log("Error: has RSV");
@@ -239,7 +240,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		const hasMask = data[1] & BIT_MASK_MASK == 0;
+		const hasMask = (data[1] & BIT_MASK_MASK) === 0;
 		if (!hasMask)
 		{
 			console.log("Error: does not have mask");
@@ -272,7 +273,7 @@ class ClientSocketConnection
 				return;
 			}
 
-			const msbIsZero = data[2] & BIT_MASK_PAYLOAD_LARGE_MSB == 0;
+			const msbIsZero = (data[2] & BIT_MASK_PAYLOAD_LARGE_MSB) === 0;
 			if (!msbIsZero)
 			{
 				console.log("Error: Large buffer MSB is no zero");
@@ -294,7 +295,7 @@ class ClientSocketConnection
 		dataMaskKey[2] = data.readUInt8(dataMaskByteOffset + 2);
 		dataMaskKey[3] = data.readUInt8(dataMaskByteOffset + 3);
 
-		if (opCode === OP_CODE_TEXT || opCode === OP_CODE_BINARY)
+		if (opCode == OP_CODE_TEXT || opCode == OP_CODE_BINARY)
 		{
 			if (this.clientMessageFrameCount > 1)
 			{
@@ -305,7 +306,7 @@ class ClientSocketConnection
 
 			this.isClientMessageUsingText = opCode == OP_CODE_TEXT;
 		}
-		else if (opCode === OP_CODE_CLOSE)
+		else if (opCode == OP_CODE_CLOSE)
 		{
 			if (this.isClientInClosingState)
 			{
@@ -332,12 +333,12 @@ class ClientSocketConnection
 			this.endClient.call(this, CODE_NORMAL, CODE_BUF_NORMAL, true);
 			return;
 		}
-		else if (opCode === OP_CODE_PING)
+		else if (opCode == OP_CODE_PING)
 		{
 			this.sendClientPong.call(this, unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
 			return;
 		}
-		else if (opCode === OP_CODE_PONG)
+		else if (opCode == OP_CODE_PONG)
 		{
 			this.isWaitingOnClientPong = false;
 
@@ -351,7 +352,7 @@ class ClientSocketConnection
 
 			return;
 		}
-		else if (opCode !== OP_CODE_CONTINUATION)
+		else if (opCode != OP_CODE_CONTINUATION)
 		{
 			console.log("Error: OpCode not recognized");
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
@@ -364,7 +365,7 @@ class ClientSocketConnection
 
 		if (isLastFrame) 
 		{
-			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) != -1)
+			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
 			{
 				console.log("Error: Text frames with non utf8 data");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
