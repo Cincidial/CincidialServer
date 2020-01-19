@@ -357,7 +357,7 @@ class ClientSocketConnection
 		}
 
 		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-		const totalLength = this.clientMessageData.length + payloadLength;
+		const totalLength = this.clientMessageData.length + acutalPayloadLength;
 		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
 
 		if (isLastFrame) 
