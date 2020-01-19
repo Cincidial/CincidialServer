@@ -240,6 +240,7 @@ class ClientSocketConnection
 		}
 
 		const hasMask = (data[1] & BIT_MASK_MASK) === 1;
+		console.log(data[1] & BIT_MASK_MASK);
 		if (!hasMask)
 		{
 			console.log("Error: does not have mask");
