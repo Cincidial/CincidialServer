@@ -172,7 +172,7 @@ class ClientSocketConnection
 	{
 		this.isClientInClosingState = true;
 
-		const buf = Buffer.allocUnsafe(2); // 2 Is always length of code
+		var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
 		buf.writeUInt16BE(code);
 		buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
 
