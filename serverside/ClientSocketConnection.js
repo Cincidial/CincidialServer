@@ -209,8 +209,6 @@ class ClientSocketConnection
 
 	onClientDataHandler(data)
 	{
-		console.log(data);
-
 		if (data.length < BUFFER_HEADER_SMALL_SIZE)
 		{
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
@@ -358,7 +356,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		const unmaskedData = this.unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
+		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
 		const totalLength = this.clientMessageData.length + payloadLength;
 		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
 
