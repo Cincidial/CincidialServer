@@ -232,6 +232,7 @@ class ClientSocketConnection
 		}
 
 		const hasRSV = data[0] & BIT_MASK_ALL_RSV !== 0;
+		console.log(data[0] & BIT_MASK_ALL_RSV);
 		if (hasRSV)
 		{
 			console.log("Error: has RSV");
