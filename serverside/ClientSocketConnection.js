@@ -194,9 +194,8 @@ class ClientSocketConnection
 		connections[this.connectionIndex] = undefined;
 	}
 
-	sendAppData(data)
+	sendAppData()
 	{
-		console.log(data.toString());
 		if (this.isClientInClosingState) return;
 
 		// App is a socket that I send and receive data from. App has a net.Server. NOT an http.Server
@@ -356,11 +355,10 @@ class ClientSocketConnection
 			return;
 		}
 
+		console.log(applicationData);
 		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-		console.log(unmaskedData);
 		const totalLength = this.clientMessageData.length + acutalPayloadLength;
 		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
-		console.log(this.clientMessageData);
 
 		if (isLastFrame) 
 		{
