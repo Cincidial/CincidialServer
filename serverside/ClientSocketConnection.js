@@ -171,6 +171,7 @@ class ClientSocketConnection
 	endClient(code, codeBuf, isReactionToCloseFrame)
 	{
 		console.log(`code: ${code} :: ${codeBuf.toString()}`);
+
 		this.isClientInClosingState = true;
 
 		var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
@@ -223,6 +224,7 @@ class ClientSocketConnection
 
 		if (this.clientMessageFrameCount >= MAX_FRAMES || this.clientMessageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
 		{
+			console.log("Error: Max frames or data");
 			this.endClient.call(this, CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
 			return;
 		}
@@ -230,6 +232,7 @@ class ClientSocketConnection
 		const hasRSV = data[0] & BIT_MASK_ALL_RSV !== 0;
 		if (hasRSV)
 		{
+			console.log("Error: has RSV");
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
@@ -237,6 +240,7 @@ class ClientSocketConnection
 		const hasMask = data[1] & BIT_MASK_MASK === 0;
 		if (!hasMask)
 		{
+			console.log("Error: does not have mask");
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
@@ -249,6 +253,7 @@ class ClientSocketConnection
 		{
 			if (data.length < BUFFER_HEADER_MEDIUM_SIZE)
 			{
+				console.log("Error: Claims medium buffer without proper size");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
@@ -260,6 +265,7 @@ class ClientSocketConnection
 		{
 			if (data.length < BUFFER_HEADER_LARGE_SIZE)
 			{
+				console.log("Error: Claims large buffer without proper size");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
@@ -267,6 +273,7 @@ class ClientSocketConnection
 			const msbIsZero = data[2] & BIT_MASK_PAYLOAD_LARGE_MSB === 0;
 			if (!msbIsZero)
 			{
+				console.log("Error: Large buffer MSB is no zero");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
@@ -287,8 +294,9 @@ class ClientSocketConnection
 
 		if (opCode === OP_CODE_TEXT || opCode === OP_CODE_BINARY)
 		{
-			if (isLastFrame && this.clientMessageFrameCount > 1)
+			if (this.clientMessageFrameCount > 1)
 			{
+				console.log("Error: Text or Binary opcode found in non-first fragment");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
@@ -306,7 +314,9 @@ class ClientSocketConnection
 			{
 				if (applicationData.length < 2)
 				{
+					console.log("Error: Claims error code in close frame, but no error code found");
 					this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+					return;
 				}
 
 				const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
@@ -332,13 +342,16 @@ class ClientSocketConnection
 			const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
 			if (serverToClientPingData.compare(unmaskedData) != 0)
 			{
+				console.log("Error: PONG data does not match data sent in PING");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
 			}
 
 			return;
 		}
 		else if (opCode !== OP_CODE_CONTINUATION)
 		{
+			console.log("Error: OpCode not recognized");
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
@@ -351,6 +364,7 @@ class ClientSocketConnection
 		{
 			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
 			{
+				console.log("Error: Text frames with non utf8 data");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
