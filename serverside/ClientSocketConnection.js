@@ -209,6 +209,8 @@ class ClientSocketConnection
 
 	onClientDataHandler(data)
 	{
+		console.log(data);
+		
 		if (data.length < BUFFER_HEADER_SMALL_SIZE)
 		{
 			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
