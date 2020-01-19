@@ -356,8 +356,6 @@ class ClientSocketConnection
 			return;
 		}
 
-		console.log(data);
-		console.log(applicationData);
 		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
 		const totalLength = this.clientMessageData.length + acutalPayloadLength;
 		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
@@ -411,7 +409,7 @@ function unmaskData(data, dataLength, dataMaskKey)
 
 	for (var i = 0; i < dataLength; i++)
 	{
-		unmaskedData[i] = data[i] ^ dataMaskKey[i & 4];
+		unmaskedData[i] = data[i] ^ dataMaskKey[i % 4];
 	}
 
 	return unmaskedData;
