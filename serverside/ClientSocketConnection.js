@@ -128,14 +128,14 @@ class ClientSocketConnection
 		this.socket = socket;
 		this.connectionIndex = connectionIndex;
 
-		this.resetClientVariables();
+		this.resetClientVariables.call(this);
 
-		this.socket.on('end', this.onClientEndHandler);
-		this.socket.on('data', this.onClientDataHandler);
-		this.socket.on('timeout', this.onClientTimeoutHandler);
-		this.socket.on('error', this.onClientErrorHandler);
+		this.socket.on('end', () => this.onClientEndHandler.call(this));
+		this.socket.on('data', (data) => this.onClientDataHandler.call(this, data));
+		this.socket.on('timeout', () => this.onClientTimeoutHandler.call(this));
+		this.socket.on('error', (e) => this.onClientErrorHandler.call(this, e));
 
-		socket.setTimeout(MAX_SOCKET_DURATION_MS);
+		this.socket.setTimeout(MAX_SOCKET_DURATION_MS);
 	}
 
 	resetClientVariables()
@@ -182,7 +182,7 @@ class ClientSocketConnection
 
 		if (isReactionToCloseFrame)
 		{
-			this.closeClientSocket();
+			this.closeClientSocket.call(this);
 		}
 	}
 
@@ -209,7 +209,7 @@ class ClientSocketConnection
 	{
 		if (data.length < BUFFER_HEADER_SMALL_SIZE)
 		{
-			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
@@ -222,21 +222,21 @@ class ClientSocketConnection
 
 		if (this.clientMessageFrameCount >= MAX_FRAMES || this.clientMessageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
 		{
-			this.endClient(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+			this.endClient.call(this, CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
 			return;
 		}
 
 		const hasRSV = data[0] & BIT_MASK_ALL_RSV !== 0;
 		if (hasRSV)
 		{
-			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
 		const hasMask = data[1] & BIT_MASK_MASK === 0;
 		if (!hasMask)
 		{
-			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
@@ -248,7 +248,7 @@ class ClientSocketConnection
 		{
 			if (data.length < BUFFER_HEADER_MEDIUM_SIZE)
 			{
-				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
@@ -259,14 +259,14 @@ class ClientSocketConnection
 		{
 			if (data.length < BUFFER_HEADER_LARGE_SIZE)
 			{
-				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
 			const msbIsZero = data[2] & BIT_MASK_PAYLOAD_LARGE_MSB === 0;
 			if (!msbIsZero)
 			{
-				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
@@ -288,7 +288,7 @@ class ClientSocketConnection
 		{
 			if (isLastFrame && this.clientMessageFrameCount > 1)
 			{
-				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
@@ -298,30 +298,30 @@ class ClientSocketConnection
 		{
 			if (this.isClientInClosingState)
 			{
-				this.closeClientSocket();
+				this.closeClientSocket.call(this);
 			}
 
 			if (applicationData.length > 0)
 			{
 				if (applicationData.length < 2)
 				{
-					this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+					this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				}
 
 				const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
 				const code = unmaskedData.readUInt16BE(0);
 				const codeBuf = unmaskedData.subarray(2);
 
-				this.endClient(code, codeBuf, true);
+				this.endClient.call(this, code, codeBuf, true);
 				return;
 			}
 
-			this.endClient(CODE_NORMAL, CODE_BUF_NORMAL, true);
+			this.endClient.call(this, CODE_NORMAL, CODE_BUF_NORMAL, true);
 			return;
 		}
 		else if (opCode === OP_CODE_PING)
 		{
-			this.sendClientPong(unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
+			this.sendClientPong.call(this, unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
 			return;
 		}
 		else if (opCode === OP_CODE_PONG)
@@ -331,14 +331,14 @@ class ClientSocketConnection
 			const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
 			if (serverToClientPingData.compare(unmaskedData) != 0)
 			{
-				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			}
 
 			return;
 		}
 		else if (opCode !== OP_CODE_CONTINUATION)
 		{
-			this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
@@ -350,12 +350,12 @@ class ClientSocketConnection
 		{
 			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
 			{
-				this.endClient(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
-			this.sendAppData();
-			this.resetClientVariables();
+			this.sendAppData.call(this);
+			this.resetClientVariables.call(this);
 		}
 	}
 
@@ -363,19 +363,19 @@ class ClientSocketConnection
 	{
 		if (this.isClientInClosingState)
 		{
-			this.closeClientSocket();
+			this.closeClientSocket.call(this);
 		}
 
-		socket.setTimeout(MAX_SOCKET_DURATION_MS);
+		this.socket.setTimeout(MAX_SOCKET_DURATION_MS);
 
 		if (this.isWaitingOnClientPong)
 		{
-			this.endClient(CODE_GOING_AWAY, CODE_BUF_GOING_AWAY, false);
+			this.endClient.call(this, CODE_GOING_AWAY, CODE_BUF_GOING_AWAY, false);
 		}
 		else
 		{
 			this.isWaitingOnClientPong = true;
-			this.sendClientPing();
+			this.sendClientPing.call(this);
 		}
 	}
 
