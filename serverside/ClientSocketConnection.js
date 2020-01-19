@@ -362,9 +362,6 @@ class ClientSocketConnection
 
 		if (isLastFrame) 
 		{
-			console.log(this.clientMessageData);
-			console.log(this.clientMessageData.toString('utf8'));
-
 			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
 			{
 				console.log("Error: Text frames with non utf8 data");
@@ -382,6 +379,7 @@ class ClientSocketConnection
 		if (this.isClientInClosingState)
 		{
 			this.closeClientSocket.call(this);
+			return;
 		}
 
 		this.socket.setTimeout(MAX_SOCKET_DURATION_MS);
@@ -400,6 +398,7 @@ class ClientSocketConnection
 	onClientErrorHandler(e)
 	{
 		console.error(`Client Error: ${e.name} :: ${e.message}`);
+		console.error(e.stack);
 	}
 }
 
