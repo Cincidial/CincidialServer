@@ -239,8 +239,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		const hasMask = (data[1] & BIT_MASK_MASK) === 1;
-		console.log(data[1] & BIT_MASK_MASK);
+		const hasMask = (data[1] & BIT_MASK_MASK) !== 0;
 		if (!hasMask)
 		{
 			console.log("Error: does not have mask");
@@ -273,8 +272,8 @@ class ClientSocketConnection
 				return;
 			}
 
-			const msbIsZero = (data[2] & BIT_MASK_PAYLOAD_LARGE_MSB) === 0;
-			if (!msbIsZero)
+			const msbIsNotZero = (data[2] & BIT_MASK_PAYLOAD_LARGE_MSB) !== 0;
+			if (msbIsNotZero)
 			{
 				console.log("Error: Large buffer MSB is no zero");
 				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
@@ -286,7 +285,7 @@ class ClientSocketConnection
 		}
 
 		const headerSize = dataMaskByteOffset + BUFFER_DATA_MASK_SIZE;
-		const isLastFrame = data[0] & BIT_MASK_FIN === 1;
+		const isLastFrame = (data[0] & BIT_MASK_FIN) !== 0;
 		const applicationData = data.subarray(headerSize - 1);
 
 		const dataMaskKey = [];
