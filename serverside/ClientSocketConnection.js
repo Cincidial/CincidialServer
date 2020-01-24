@@ -222,7 +222,7 @@ class ClientSocketConnection
 
 			this.appSocket = new Socket();
 			this.appSocket.connect(port, APP_HOSTNAME, () => this.onAppConnectedHandler.call(this));
-			this.appSocket.on('data' (data) => this.onAppDataHandler.call(this, data));
+			this.appSocket.on('data', (data) => this.onAppDataHandler.call(this, data));
 			this.appSocket.on('close', () => this.onAppCloseHandler.call(this));
 			this.appSocket.on('error', (e) => this.onAppErrorHandler.call(this, e));
 		}
