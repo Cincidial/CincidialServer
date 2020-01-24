@@ -91,30 +91,42 @@ const CODE_BUF_UNEXPECTED_ERROR = 				Buffer.from('Unexpected error');
 const MAX_FRAMES = 				100;
 const MAX_TOTAL_DATA_SIZE = 	1e6;
 
-const MAX_PINGS = 				3; // Once max pings are made (with pongs) with no in between transmissions the socket should close
 const MAX_SOCKET_DURATION_MS = 	60_000;
 
 //////////////////////////////////////////////////////////////////
 // End Maximums
 //////////////////////////////////////////////////////////////////
 
+//////////////////////////////////////////////////////////////////
+// App Ports and Hostname
+//////////////////////////////////////////////////////////////////
+
+const APP_HOSTNAME = '127.0.0.1';
+
+const PORT_YOUTUBE_DL = 3232;
+
+//////////////////////////////////////////////////////////////////
+// End App Ports and Hostname
+//////////////////////////////////////////////////////////////////
+
 var nextConnectionIndex = 0;
 var connections = {};
 
-exports.trackConnection = (socket) =>
+exports.trackConnection = (clientSocket) =>
 {
-	connections[nextConnectionIndex] = new ClientSocketConnection(socket, nextConnectionIndex);
+	connections[nextConnectionIndex] = new ClientSocketConnection(nextConnectionIndex, clientSocket);
 	nextConnectionIndex++;
 }
 
 class ClientSocketConnection
 {
-	socket;
 	connectionIndex;
+
+	clientSocket;
+	appSocket = null;
 
 	isClientInClosingState = false;
 	isWaitingOnClientPong = false;
-	clientSuccessivePingPongCount = 0; // Number of pings (with pongs) without anything in between
 	serverToClientPingData = null;
 
 	isClientMessageUsingText;
@@ -122,19 +134,19 @@ class ClientSocketConnection
 	clientMessageWithHeadersTotalSize;
 	clientMessageData;
 
-	constructor(socket, connectionIndex)
+	constructor(connectionIndex, clientSocket)
 	{
-		this.socket = socket;
+		this.clientSocket = clientSocket;
 		this.connectionIndex = connectionIndex;
 
 		this.resetClientVariables.call(this);
 
-		this.socket.on('end', () => this.onClientEndHandler.call(this));
-		this.socket.on('data', (data) => this.onClientDataHandler.call(this, data));
-		this.socket.on('timeout', () => this.onClientTimeoutHandler.call(this));
-		this.socket.on('error', (e) => this.onClientErrorHandler.call(this, e));
+		this.clientSocket.on('end', () => this.onClientEndHandler.call(this));
+		this.clientSocket.on('data', (data) => this.onClientDataHandler.call(this, data));
+		this.clientSocket.on('timeout', () => this.onClientTimeoutHandler.call(this));
+		this.clientSocket.on('error', (e) => this.onClientErrorHandler.call(this, e));
 
-		this.socket.setTimeout(MAX_SOCKET_DURATION_MS);
+		this.clientSocket.setTimeout(MAX_SOCKET_DURATION_MS);
 	}
 
 	resetClientVariables()
@@ -157,14 +169,14 @@ class ClientSocketConnection
 		this.serverToClientPingData = Buffer.allocUnsafe(4);
 		this.serverToClientPingData.writeFloatBE(Math.random() * 102_233.0);
 
-		this.socket.write(generateFrame(true, OP_CODE_PING, 4, this.serverToClientPingData));
+		this.clientSocket.write(generateFrame(true, OP_CODE_PING, 4, this.serverToClientPingData));
 	}
 
 	sendClientPong(data)
 	{
 		if (this.isClientInClosingState) return;
 
-		this.socket.write(generateFrame(true, OP_CODE_PONG, data.length, data));
+		this.clientSocket.write(generateFrame(true, OP_CODE_PONG, data.length, data));
 	}
 
 	endClient(code, codeBuf, isReactionToCloseFrame)
@@ -177,7 +189,7 @@ class ClientSocketConnection
 		buf.writeUInt16BE(code);
 		buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
 
-		this.socket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
+		this.clientSocket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
 
 		// Inform app of close
 
@@ -189,21 +201,31 @@ class ClientSocketConnection
 
 	closeClientSocket()
 	{
-		console.log('Self close');
-		this.socket.end();
+		this.clientSocket.end();
+		this.clientSocket.destroy();
 		connections[this.connectionIndex] = undefined;
+
+		// Inform app of close
 	}
 
 	sendAppData()
 	{
 		if (this.isClientInClosingState) return;
 
-		// App is a socket that I send and receive data from. App has a net.Server. NOT an http.Server
-	}
+		if (this.appSocket == null)
+		{
+			if (!checkForPortMatch(port))
+			{
+				this.endClient(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+				return;
+			}
 
-	onClientEndHandler()
-	{
-		// Inform app of close
+			this.appSocket = new Socket();
+			this.appSocket.connect(port, APP_HOSTNAME, () => this.onAppConnectedHandler.call(this));
+			this.appSocket.on('data' (data) => this.onAppDataHandler.call(this, data));
+			this.appSocket.on('close', () => this.onAppCloseHandler.call(this));
+			this.appSocket.on('error', (e) => this.onAppErrorHandler.call(this, e));
+		}
 	}
 
 	onClientDataHandler(data)
@@ -375,6 +397,11 @@ class ClientSocketConnection
 		}
 	}
 
+	onClientEndHandler()
+	{
+		// Inform app of close
+	}
+
 	onClientTimeoutHandler()
 	{
 		if (this.isClientInClosingState)
@@ -383,7 +410,7 @@ class ClientSocketConnection
 			return;
 		}
 
-		this.socket.setTimeout(MAX_SOCKET_DURATION_MS);
+		this.clientSocket.setTimeout(MAX_SOCKET_DURATION_MS);
 
 		if (this.isWaitingOnClientPong)
 		{
@@ -399,6 +426,27 @@ class ClientSocketConnection
 	onClientErrorHandler(e)
 	{
 		console.error(`Client Error: ${e.name} :: ${e.message}`);
+		console.error(e.stack);
+	}
+
+	onAppConnectedHandler()
+	{
+
+	}
+
+	onAppDataHandler(data)
+	{
+
+	}
+
+	onAppCloseHandler()
+	{
+
+	}
+
+	onAppErrorHandler(e)
+	{
+		console.error(`App Error on port ${this.port}: ${e.name} :: ${e.message}`);
 		console.error(e.stack);
 	}
 }
@@ -442,4 +490,16 @@ function generateFrame(isLastFrame, opCode, payloadLength, payload)
 	}
 
 	return Buffer.concat([header, payload]);
+}
+
+function checkForPortMatch(value)
+{
+	switch (value)
+	{
+		case PORT_YOUTUBE_DL:
+			return true;
+
+		default:
+			return false;
+	}
 }

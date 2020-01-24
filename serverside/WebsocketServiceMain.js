@@ -22,6 +22,8 @@ function connectionHandler(req, res)
 
 function connectionUpgradeHandler(req, socket)
 {
+	console.log(req);
+
 	const validRequest = req.method !== null && req.method.match(/^GET/) !== null 
 						 && req.httpVersionMajor >= 1 
 						 && req.httpVersionMinor >= 1
