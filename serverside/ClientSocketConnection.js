@@ -112,6 +112,7 @@ exports.trackConnection = (clientSocket, port, httpResponse) =>
 class ClientSocketConnection
 {
 	connectionIndex;
+	port;
 
 	clientSocket;
 	appSocket = null;
@@ -127,8 +128,9 @@ class ClientSocketConnection
 
 	constructor(connectionIndex, clientSocket, port, httpResponse)
 	{
-		this.clientSocket = clientSocket;
 		this.connectionIndex = connectionIndex;
+		this.port = port;
+		this.clientSocket = clientSocket;
 
 		this.resetClientVariables.call(this);
 		this.clientSocket.on('end', () => this.onClientEndHandler.call(this));
@@ -156,7 +158,7 @@ class ClientSocketConnection
 	{
 		if (this.isClientInClosingState) return;
 
-		this.appSocket.write(data);
+		this.appSocket.write(generateFrame(true, OP_CODE_TEXT, data.length, data));
 	}
 
 	sendClientPing()
@@ -185,8 +187,7 @@ class ClientSocketConnection
 		buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
 
 		this.clientSocket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
-
-		// Inform app of close
+		this.appSocket.end();
 
 		if (isReactionToCloseFrame)
 		{
@@ -200,14 +201,14 @@ class ClientSocketConnection
 		this.clientSocket.destroy();
 		connections[this.connectionIndex] = undefined;
 
-		// Inform app of close
+		this.appSocket.end();
 	}
 
 	sendAppData()
 	{
 		if (this.isClientInClosingState) return;
 
-
+		this.appSocket.write(this.clientMessageData);
 	}
 
 	onClientDataHandler(data)
@@ -381,11 +382,13 @@ class ClientSocketConnection
 
 	onClientEndHandler()
 	{
-		// Inform app of close
+		this.appSocket.end();
 	}
 
 	onClientTimeoutHandler()
 	{
+		console.log(this.clientSocket.destroyed);
+
 		if (this.isClientInClosingState)
 		{
 			this.closeClientSocket.call(this);
@@ -418,7 +421,7 @@ class ClientSocketConnection
 
 	onAppDataHandler(data)
 	{
-
+		this.sendClientData.call(this, data);
 	}
 
 	onAppCloseHandler()
