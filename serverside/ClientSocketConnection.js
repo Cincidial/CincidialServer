@@ -1,4 +1,5 @@
 const Buffer = require('buffer').Buffer;
+const Socket = require('net').Socket;
 
 //////////////////////////////////////////////////////////////////
 // Bit Masks for RFC-6455 header
