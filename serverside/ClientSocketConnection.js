@@ -97,24 +97,14 @@ const MAX_SOCKET_DURATION_MS = 	60_000;
 // End Maximums
 //////////////////////////////////////////////////////////////////
 
-//////////////////////////////////////////////////////////////////
-// App Ports and Hostname
-//////////////////////////////////////////////////////////////////
-
 const APP_HOSTNAME = '127.0.0.1';
-
-const PORT_YOUTUBE_DL = 3232;
-
-//////////////////////////////////////////////////////////////////
-// End App Ports and Hostname
-//////////////////////////////////////////////////////////////////
 
 var nextConnectionIndex = 0;
 var connections = {};
 
-exports.trackConnection = (clientSocket) =>
+exports.trackConnection = (clientSocket, port, httpResponse) =>
 {
-	connections[nextConnectionIndex] = new ClientSocketConnection(nextConnectionIndex, clientSocket);
+	connections[nextConnectionIndex] = new ClientSocketConnection(nextConnectionIndex, clientSocket, port, httpResponse);
 	nextConnectionIndex++;
 }
 
@@ -134,19 +124,23 @@ class ClientSocketConnection
 	clientMessageWithHeadersTotalSize;
 	clientMessageData;
 
-	constructor(connectionIndex, clientSocket)
+	constructor(connectionIndex, clientSocket, port, httpResponse)
 	{
 		this.clientSocket = clientSocket;
 		this.connectionIndex = connectionIndex;
 
 		this.resetClientVariables.call(this);
-
 		this.clientSocket.on('end', () => this.onClientEndHandler.call(this));
 		this.clientSocket.on('data', (data) => this.onClientDataHandler.call(this, data));
 		this.clientSocket.on('timeout', () => this.onClientTimeoutHandler.call(this));
 		this.clientSocket.on('error', (e) => this.onClientErrorHandler.call(this, e));
-
 		this.clientSocket.setTimeout(MAX_SOCKET_DURATION_MS);
+
+		this.appSocket = new Socket();
+		this.appSocket.connect(port, APP_HOSTNAME, () => this.onAppConnectedHandler.call(this, httpResponse));
+		this.appSocket.on('data', (data) => this.onAppDataHandler.call(this, data));
+		this.appSocket.on('close', () => this.onAppCloseHandler.call(this));
+		this.appSocket.on('error', (e) => this.onAppErrorHandler.call(this, e));
 	}
 
 	resetClientVariables()
@@ -212,20 +206,7 @@ class ClientSocketConnection
 	{
 		if (this.isClientInClosingState) return;
 
-		if (this.appSocket == null)
-		{
-			if (!checkForPortMatch(port))
-			{
-				this.endClient(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
-				return;
-			}
 
-			this.appSocket = new Socket();
-			this.appSocket.connect(port, APP_HOSTNAME, () => this.onAppConnectedHandler.call(this));
-			this.appSocket.on('data', (data) => this.onAppDataHandler.call(this, data));
-			this.appSocket.on('close', () => this.onAppCloseHandler.call(this));
-			this.appSocket.on('error', (e) => this.onAppErrorHandler.call(this, e));
-		}
 	}
 
 	onClientDataHandler(data)
@@ -429,9 +410,9 @@ class ClientSocketConnection
 		console.error(e.stack);
 	}
 
-	onAppConnectedHandler()
+	onAppConnectedHandler(httpResponseForClient)
 	{
-
+		this.clientSocket.write(httpResponseForClient);
 	}
 
 	onAppDataHandler(data)
@@ -441,7 +422,7 @@ class ClientSocketConnection
 
 	onAppCloseHandler()
 	{
-
+		this.endClient(CODE_NORMAL, CODE_BUF_NORMAL, false);
 	}
 
 	onAppErrorHandler(e)
@@ -490,16 +471,4 @@ function generateFrame(isLastFrame, opCode, payloadLength, payload)
 	}
 
 	return Buffer.concat([header, payload]);
-}
-
-function checkForPortMatch(value)
-{
-	switch (value)
-	{
-		case PORT_YOUTUBE_DL:
-			return true;
-
-		default:
-			return false;
-	}
 }

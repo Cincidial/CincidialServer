@@ -5,13 +5,24 @@ const HttpResponseBuilder = require('./HttpResponseBuilder');
 const ClientSocketConnection = require('./ClientSocketConnection.js');
 
 const originRegex = /^https:\/\/184.64.19.165/;
+const appPortRegex = /\?p=(\d{4})$/;
 const webSocketGUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-const hostname = '127.0.0.1';
-const port = 3230;
+//////////////////////////////////////////////////////////////////
+// App Ports and Hostname
+//////////////////////////////////////////////////////////////////
+
+const APP_HOSTNAME = '127.0.0.1';
+
+const websocketServerPort = 3230;
+const PORT_YOUTUBE_DL = 3232;
+
+//////////////////////////////////////////////////////////////////
+// End App Ports and Hostname
+//////////////////////////////////////////////////////////////////
 
 const server = Http.createServer(connectionHandler);
-server.listen(port, hostname);
+server.listen(websocketServerPort, hostname);
 server.on('upgrade', connectionUpgradeHandler);
 
 function connectionHandler(req, res)
@@ -22,8 +33,6 @@ function connectionHandler(req, res)
 
 function connectionUpgradeHandler(req, socket)
 {
-	console.log(req);
-
 	const validRequest = req.method !== null && req.method.match(/^GET/) !== null 
 						 && req.httpVersionMajor >= 1 
 						 && req.httpVersionMinor >= 1
@@ -37,6 +46,16 @@ function connectionUpgradeHandler(req, socket)
 	{
 		const responseBuilder = new HttpResponseBuilder(400, Http.STATUS_CODES[400]);
 		responseBuilder.setData('Ensure: GET with at least http 1.1; proper origin; upgrade, connection, and sec-websocket headers');
+
+		socket.end(responseBuilder.toHttpResponseString());
+		return;
+	}
+
+	const regexResult = req.url.match(appPortRegex);
+	const hasValidAppPort = regexResult.length == 2 && checkForAppPortMatch(parseInt(regexResult[1]));
+	if (!hasValidAppPort)
+	{
+		const responseBuilder = new HttpResponseBuilder(403, Http.STATUS_CODES[403]);
 
 		socket.end(responseBuilder.toHttpResponseString());
 		return;
@@ -68,12 +87,23 @@ function connectionUpgradeHandler(req, socket)
 	responseBuilder.addHeader('Sec-WebSocket-Accept', deriveSecWebsocketAccept(req));
 	const httpResponse = responseBuilder.toHttpResponseString();
 
-	ClientSocketConnection.trackConnection(socket);
-	socket.write(httpResponse);
+	ClientSocketConnection.trackConnection(socket, parseInt(regexResult[1]), httpResponse);
 }
 
 function deriveSecWebsocketAccept(req)
 {
 	const concatenatedKey = req.headers['sec-websocket-key'].trim() + webSocketGUID;
 	return Crypto.createHash('sha1').update(concatenatedKey).digest('base64');
+}
+
+function checkForAppPortMatch(port)
+{
+	switch (port)
+	{
+		case PORT_YOUTUBE_DL:
+			return true;
+
+		default:
+			return false;
+	}
 }
