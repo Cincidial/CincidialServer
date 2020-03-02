@@ -182,11 +182,15 @@ class ClientSocketConnection
 	{
 		this.isClientInClosingState = true;
 
-		var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
-		buf.writeUInt16BE(code);
-		buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
+		if (!this.clientSocket.destroyed)
+		{
+			var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
+			buf.writeUInt16BE(code);
+			buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
 
-		this.clientSocket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
+			this.clientSocket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
+		}
+
 		this.appSocket.end();
 
 		if (isReactionToCloseFrame)
