@@ -1,4 +1,8 @@
->/dev/null
+# This script:
+# 	Deletes the current files on the server
+# 	Copies the files in this directory over (except for this script and readme)
+#	Stops and deletes the current PM2 app process (so shutsdown server)
+#	Starts the a new PM2 app process for this server and saves it to the startup list
 
 ssh cache@184.64.19.165 << EOF
 rm -R /home/pm2/websocketservice || true
