@@ -92,7 +92,7 @@ const CODE_BUF_UNEXPECTED_ERROR = 				Buffer.from('Unexpected error');
 const MAX_FRAMES = 				100;
 const MAX_TOTAL_DATA_SIZE = 	1e6;
 
-const MAX_SOCKET_DURATION_MS = 	60_000;
+const MAX_SOCKET_DURATION_MS =  60_000;
 
 //////////////////////////////////////////////////////////////////
 // End Maximums
@@ -158,7 +158,7 @@ class ClientSocketConnection
 	{
 		if (this.isClientInClosingState) return;
 
-		this.appSocket.write(generateFrame(true, OP_CODE_TEXT, data.length, data));
+		this.clientSocket.write(generateFrame(true, OP_CODE_TEXT, data.length, data));
 	}
 
 	sendClientPing()
@@ -386,13 +386,13 @@ class ClientSocketConnection
 
 	onClientEndHandler()
 	{
+		this.isClientInClosingState = true;
 		this.appSocket.end();
 	}
 
 	onClientTimeoutHandler()
 	{
-		console.log(this.clientSocket.destroyed);
-
+		console.log(`Timeout`);
 		if (this.isClientInClosingState)
 		{
 			this.closeClientSocket.call(this);
@@ -401,7 +401,7 @@ class ClientSocketConnection
 
 		this.clientSocket.setTimeout(MAX_SOCKET_DURATION_MS);
 
-		if (this.isWaitingOnClientPong)
+		if (this.isWaitingOnClientPong || this.clientSocket.destroyed)
 		{
 			this.endClient.call(this, CODE_GOING_AWAY, CODE_BUF_GOING_AWAY, false);
 		}

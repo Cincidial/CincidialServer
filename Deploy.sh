@@ -1,21 +1,18 @@
 # This script:
 # 	Deletes the current files on the server
 # 	Copies the files in this directory over (except for this script and readme)
-#	Stops and deletes the current PM2 app process (so shutsdown server)
-#	Starts the a new PM2 app process for this server and saves it to the startup list
+# 	Sets the group and permissions of the directory to be accessible and fully usable by pm2
 
 ssh cache@184.64.19.165 << EOF
-rm -R /home/pm2/websocketservice || true
-mkdir /home/pm2/websocketservice
+rm -R /home/pm2/cincidial_server || true
+mkdir /home/pm2/cincidial_server
 EOF
 
-scp -r ./serverside cache@184.64.19.165:/home/pm2/websocketservice
+scp ./package.json cache@184.64.19.165:/home/pm2/cincidial_server
+scp -r ./src cache@184.64.19.165:/home/pm2/cincidial_server
 
 ssh cache@184.64.19.165 << EOF
 cd /home/pm2
-chmod -R 770 websocketservice || true
-chown -R :pm2 websocketservice || true
-env HOME=/home/pm2 pm2 delete WebsocketServiceMain || true
-env HOME=/home/pm2 pm2 start ./websocketservice/serverside/WebsocketServiceMain.js -f
-env HOME=/home/pm2 pm2 save
+chmod -R 770 cincidial_server || true
+chown -R :pm2 cincidial_server || true
 EOF

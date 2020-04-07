@@ -1,3 +1,3 @@
-# WebsocketService
+# NodeJs Server
 
-Service for apps on the server to connect to using web sockets
+A server library for nodejs, also includes a websocket interface that follows RFC-6455

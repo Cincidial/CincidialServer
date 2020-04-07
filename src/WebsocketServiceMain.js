@@ -22,6 +22,7 @@ const PORT_YOUTUBE_DL = 3232;
 //////////////////////////////////////////////////////////////////
 
 const server = Http.createServer(connectionHandler);
+server.keepAliveTimeout = 0;
 server.listen(websocketServerPort, APP_HOSTNAME);
 server.on('upgrade', connectionUpgradeHandler);
 
