@@ -1,5 +1,4 @@
 const Buffer = require('buffer').Buffer;
-const Socket = require('net').Socket;
 
 //////////////////////////////////////////////////////////////////
 // Bit Masks for RFC-6455 header
@@ -92,148 +91,194 @@ const CODE_BUF_UNEXPECTED_ERROR = 				Buffer.from('Unexpected error');
 const MAX_FRAMES = 				100;
 const MAX_TOTAL_DATA_SIZE = 	1e6;
 
-const MAX_SOCKET_DURATION_MS =  60_000;
-
 //////////////////////////////////////////////////////////////////
 // End Maximums
 //////////////////////////////////////////////////////////////////
 
-const APP_HOSTNAME = '127.0.0.1';
-
 var nextConnectionIndex = 0;
 var connections = {};
 
-exports.trackConnection = (clientSocket, port, httpResponse) =>
+var appOnDataCallback;
+var appOnEndCallback;
+
+/**
+* Initializes the websocket connection handler
+*
+* @param onDataCallback - The callback to the app to make when a socket receives data. Ex: onData(data, sendCallback)
+* @param onEndCallback - The callback to the app to make when a socket closes/timeouts. Ex: onEnd()
+*/
+exports.init = (onDataCallback, onEndCallback) =>
 {
-	connections[nextConnectionIndex] = new ClientSocketConnection(nextConnectionIndex, clientSocket, port, httpResponse);
+	appOnDataCallback = onDataCallback;
+	appOnEndCallback = onEndCallback;
+}
+
+/**
+* Tracks the connection provided
+*
+* @param socket - The socket for the connection to be tracked
+*/
+exports.trackConnection = (socket) =>
+{
+	connections[nextConnectionIndex] = new WssConnection(nextConnectionIndex, socket);
 	nextConnectionIndex++;
 }
 
-class ClientSocketConnection
+/**
+* Object representing a wss connection that is being tracked
+*/
+class WssConnection
 {
-	connectionIndex;
-	port;
+	#connectionIndex;
+	#socket;
 
-	clientSocket;
-	appSocket = null;
+	#isInClosingState;
+	#isWaitingOnPong;
+	#pingData;
 
-	isClientInClosingState = false;
-	isWaitingOnClientPong = false;
-	serverToClientPingData = null;
+	#isUsingText;
+	#messageFrameCount;
+	#messageWithHeadersTotalSize;
+	#messageData;
 
-	isClientMessageUsingText;
-	clientMessageFrameCount;
-	clientMessageWithHeadersTotalSize;
-	clientMessageData;
-
-	constructor(connectionIndex, clientSocket, port, httpResponse)
+	/**
+	* Constructs a new WssConnection object
+	*
+	* @param connectionIndex - The index of this connection in the list of tracked connections
+	* @param socket - The socket for the connection
+	*/
+	constructor(connectionIndex, socket)
 	{
-		this.connectionIndex = connectionIndex;
-		this.port = port;
-		this.clientSocket = clientSocket;
+		this.#connectionIndex = connectionIndex;
+		this.#socket = socket;
 
-		this.resetClientVariables.call(this);
-		this.clientSocket.on('end', () => this.onClientEndHandler.call(this));
-		this.clientSocket.on('data', (data) => this.onClientDataHandler.call(this, data));
-		this.clientSocket.on('timeout', () => this.onClientTimeoutHandler.call(this));
-		this.clientSocket.on('error', (e) => this.onClientErrorHandler.call(this, e));
-		this.clientSocket.setTimeout(MAX_SOCKET_DURATION_MS);
+		this.#isInClosingState = false;
+		this.#isWaitingOnPong = false;
+		this.#pingData = null;
 
-		this.appSocket = new Socket();
-		this.appSocket.connect(port, APP_HOSTNAME, () => this.onAppConnectedHandler.call(this, httpResponse));
-		this.appSocket.on('data', (data) => this.onAppDataHandler.call(this, data));
-		this.appSocket.on('close', () => this.onAppCloseHandler.call(this));
-		this.appSocket.on('error', (e) => this.onAppErrorHandler.call(this, e));
+		this.#resetSocketVariables();
+		this.#socket.on('data', this.#onDataHandler);
+		this.#socket.on('end', this.#onEndHandler);
+		this.#socket.on('error', this.#onErrorHandler);
+		this.#socket.on('close', this.#onCloseHandler);
 	}
 
-	resetClientVariables()
+	/**
+	* Resets various variables used when receiving a series of frames comprising a message over the socket
+	*/
+	#resetSocketVariables = () =>
 	{
-		this.isClientMessageUsingText = false;
-		this.clientMessageFrameCount = 0;
-		this.clientMessageWithHeadersTotalSize = 0;
-		this.clientMessageData = Buffer.allocUnsafe(0);
+		this.#isUsingText = false;
+		this.#messageFrameCount = 0;
+		this.#messageWithHeadersTotalSize = 0;
+		this.#messageData = Buffer.allocUnsafe(0);
 	}
 
-	sendClientData(data)
+	/**
+	* Sends data over the socket as per RFC-6455. 
+	* It is assumed to be text data.
+	* This method is used as a callback when the app is handling received data, and wants to send something back
+	*
+	* @param data - The data to send
+	*/
+	#sendSocketData = (data) =>
 	{
-		if (this.isClientInClosingState) return;
+		if (this.#isInClosingState || this.#socket.destroyed) return;
 
-		this.clientSocket.write(generateFrame(true, OP_CODE_TEXT, data.length, data));
+		const frame = generateFrame(true, OP_CODE_TEXT, data);
+		if (!this.#socket.write(frame))
+		{
+			this.#socket.once('drain', frame);
+		}
 	}
 
-	sendClientPing()
+	/**
+	* Sends a ping as per RFC-6455.
+	* Sends some random float as data, this data should be the same as received in a pong
+	*/
+	#sendPing = () =>
 	{
-		if (this.isClientInClosingState) return;
+		if (this.#isInClosingState || this.#socket.destroyed) return;
 
-		this.serverToClientPingData = Buffer.allocUnsafe(4);
-		this.serverToClientPingData.writeFloatBE(Math.random() * 102_233.0);
+		this.#pingData = Buffer.allocUnsafe(4);
+		this.#pingData.writeFloatBE(Math.random() * 102_233.0);
 
-		this.clientSocket.write(generateFrame(true, OP_CODE_PING, 4, this.serverToClientPingData));
+		this.#isWaitingOnPong = true;
+		this.#socket.write(generateFrame(true, OP_CODE_PING, this.#pingData));
 	}
 
-	sendClientPong(data)
+	/**
+	* Sends a pong as per RFC-6455
+	*
+	* @param data - The data to send in the pong
+	*/
+	#sendPong = (data) =>
 	{
-		if (this.isClientInClosingState) return;
+		if (this.#isInClosingState || this.#socket.destroyed) return;
 
-		this.clientSocket.write(generateFrame(true, OP_CODE_PONG, data.length, data));
+		this.#socket.write(generateFrame(true, OP_CODE_PONG, data));
 	}
 
-	endClient(code, codeBuf, isReactionToCloseFrame)
+	/**
+	* Ends the socket connection
+	*
+	* @param code - The RFC-6455 compliant code for ending
+	* @param codeBuf - Description of the code
+	* @param isReactionToCloseFrame - Whether or not this end is a reaction to a close frame in wss
+	*/
+	#endSocket = (code, codeBuf, isReactionToCloseFrame) =>
 	{
-		this.isClientInClosingState = true;
+		this.#isInClosingState = true;
 
-		if (!this.clientSocket.destroyed)
+		if (!this.#socket.destroyed)
 		{
 			var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
 			buf.writeUInt16BE(code);
 			buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
 
-			this.clientSocket.write(generateFrame(true, OP_CODE_CLOSE, buf.length, buf));
+			this.#socket.write(generateFrame(true, OP_CODE_CLOSE, buf));
 		}
-
-		this.appSocket.end();
 
 		if (isReactionToCloseFrame)
 		{
-			this.closeClientSocket.call(this);
+			this.#closeSocket();
 		}
 	}
 
-	closeClientSocket()
+	/**
+	* Closes and destroys the socket
+	*/
+	#closeSocket = () =>
 	{
-		this.clientSocket.end();
-		this.clientSocket.destroy();
-		connections[this.connectionIndex] = undefined;
-
-		this.appSocket.end();
+		this.#socket.end();
+		this.#socket.destroy();
+		connections[this.#connectionIndex] = undefined;
 	}
 
-	sendAppData()
-	{
-		if (this.isClientInClosingState) return;
-
-		this.appSocket.write(this.clientMessageData);
-	}
-
-	onClientDataHandler(data)
+	/**
+	* Handles the data received event
+	*
+	* @param data - The data received
+	*/
+	#onDataHandler = (data) =>
 	{
 		if (data.length < BUFFER_HEADER_SMALL_SIZE)
 		{
-			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
 		const opCode = data[0] & BIT_MASK_OP_CODE;
 		if (opCode == OP_CODE_TEXT || opCode == OP_CODE_BINARY || opCode == OP_CODE_CONTINUATION)
 		{
-			this.clientMessageFrameCount++;
-			this.clientMessageWithHeadersTotalSize += data.length;
+			this.#messageFrameCount++;
+			this.#messageWithHeadersTotalSize += data.length;
 		}
 
-		if (this.clientMessageFrameCount >= MAX_FRAMES || this.clientMessageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
+		if (this.#messageFrameCount >= MAX_FRAMES || this.#messageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
 		{
-			console.log("Error: Max frames or data");
-			this.endClient.call(this, CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+			console.log("Error: Exceeded max datas or data");
+			this.#endSocket(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
 			return;
 		}
 
@@ -241,7 +286,7 @@ class ClientSocketConnection
 		if (hasRSV)
 		{
 			console.log("Error: has RSV");
-			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
@@ -249,7 +294,7 @@ class ClientSocketConnection
 		if (!hasMask)
 		{
 			console.log("Error: does not have mask");
-			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
@@ -263,12 +308,12 @@ class ClientSocketConnection
 			if (data.length < BUFFER_HEADER_MEDIUM_SIZE)
 			{
 				console.log("Error: Claims medium buffer without proper size");
-				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
 			headerSize = BUFFER_HEADER_MEDIUM_SIZE;
-			acutalPayloadLength = data.readUInt16BE(2);
+			acutalPayloadLength = data.readUInt16LE(2);
 			dataMaskByteOffset = BUFFER_MEDIUM_DATA_MASK_OFFSET;
 		}
 		else if (payloadLengthSmall == BUFFER_HEADER_LARGE_INDICATOR_VALUE)
@@ -276,20 +321,20 @@ class ClientSocketConnection
 			if (data.length < BUFFER_HEADER_LARGE_SIZE)
 			{
 				console.log("Error: Claims large buffer without proper size");
-				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
 			const msbIsNotZero = (data[2] & BIT_MASK_PAYLOAD_LARGE_MSB) !== 0;
 			if (msbIsNotZero)
 			{
-				console.log("Error: Large buffer MSB is no zero");
-				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				console.log("Error: Large buffer MSB is not zero");
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
 			headerSize = BUFFER_HEADER_LARGE_SIZE;
-			acutalPayloadLength = data.readBigUInt64BE(2);
+			acutalPayloadLength = data.readBigUInt64LE(2);
 			dataMaskByteOffset = BUFFER_LARGE_DATA_MASK_OFFSET;
 		}
 
@@ -304,20 +349,20 @@ class ClientSocketConnection
 
 		if (opCode == OP_CODE_TEXT || opCode == OP_CODE_BINARY)
 		{
-			if (this.clientMessageFrameCount > 1)
+			if (this.#messageFrameCount > 1)
 			{
 				console.log("Error: Text or Binary opcode found in non-first fragment");
-				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
-			this.isClientMessageUsingText = opCode == OP_CODE_TEXT;
+			this.#isUsingText = opCode == OP_CODE_TEXT;
 		}
 		else if (opCode == OP_CODE_CLOSE)
 		{
-			if (this.isClientInClosingState)
+			if (this.#isInClosingState)
 			{
-				this.closeClientSocket.call(this);
+				this.#closeSocket();
 			}
 
 			if (applicationData.length > 0)
@@ -325,7 +370,7 @@ class ClientSocketConnection
 				if (applicationData.length < 2)
 				{
 					console.log("Error: Claims error code in close frame, but no error code found");
-					this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+					this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 					return;
 				}
 
@@ -333,27 +378,27 @@ class ClientSocketConnection
 				const code = unmaskedData.readUInt16BE(0);
 				const codeBuf = unmaskedData.subarray(2);
 
-				this.endClient.call(this, code, codeBuf, true);
+				this.#endSocket(code, codeBuf, true);
 				return;
 			}
 
-			this.endClient.call(this, CODE_NORMAL, CODE_BUF_NORMAL, true);
+			this.#endSocket(CODE_NORMAL, CODE_BUF_NORMAL, true);
 			return;
 		}
 		else if (opCode == OP_CODE_PING)
 		{
-			this.sendClientPong.call(this, unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
+			this.#sendPong(unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
 			return;
 		}
 		else if (opCode == OP_CODE_PONG)
 		{
-			this.isWaitingOnClientPong = false;
+			this.#isWaitingOnPong = false;
 
 			const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-			if (serverToClientPingData.compare(unmaskedData) != 0)
+			if (this.#pingData.compare(unmaskedData) != 0)
 			{
 				console.log("Error: PONG data does not match data sent in PING");
-				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
@@ -362,84 +407,68 @@ class ClientSocketConnection
 		else if (opCode != OP_CODE_CONTINUATION)
 		{
 			console.log("Error: OpCode not recognized");
-			this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 			return;
 		}
 
 		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-		const totalLength = this.clientMessageData.length + acutalPayloadLength;
-		this.clientMessageData = Buffer.concat([this.clientMessageData, unmaskedData], totalLength);
+		const totalLength = this.#messageData.length + acutalPayloadLength;
+		this.#messageData = Buffer.concat([this.#messageData, unmaskedData], totalLength);
 
 		if (isLastFrame) 
 		{
-			if (this.isClientMessageUsingText && this.clientMessageData.toString('utf8').search(/\uFFFD/) !== -1)
+			if (this.#isUsingText && this.#messageData.toString('utf8').search(/\uFFFD/) !== -1)
 			{
 				console.log("Error: Text frames with non utf8 data");
-				this.endClient.call(this, CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
 				return;
 			}
 
-			this.sendAppData.call(this);
-			this.resetClientVariables.call(this);
+			appOnDataCallback(this.#connectionIndex, this.#messageData, this.#sendSocketData);
+			this.#resetSocketVariables();
 		}
 	}
 
-	onClientEndHandler()
+	/**
+	* Handles an end event on the socket connection
+	*/
+	#onEndHandler = () => { this.#closeSocket(); }
+
+	/**
+	* Handles an error event on the socket connection
+	*
+	* @param e - The error event
+	*/
+	#onErrorHandler = (e) =>
 	{
-		this.isClientInClosingState = true;
-		this.appSocket.end();
-	}
-
-	onClientTimeoutHandler()
-	{
-		console.log(`Timeout`);
-		if (this.isClientInClosingState)
-		{
-			this.closeClientSocket.call(this);
-			return;
-		}
-
-		this.clientSocket.setTimeout(MAX_SOCKET_DURATION_MS);
-
-		if (this.isWaitingOnClientPong || this.clientSocket.destroyed)
-		{
-			this.endClient.call(this, CODE_GOING_AWAY, CODE_BUF_GOING_AWAY, false);
-		}
-		else
-		{
-			this.isWaitingOnClientPong = true;
-			this.sendClientPing.call(this);
-		}
-	}
-
-	onClientErrorHandler(e)
-	{
-		console.error(`Client Error: ${e.name} :: ${e.message}`);
+		console.error(`Wss Error: ${e.name} :: ${e.message}`);
 		console.error(e.stack);
 	}
 
-	onAppConnectedHandler(httpResponseForClient)
+	/**
+	* Handles the on close event on the socket connection
+	*
+	* @param hadTransmissionError - True if there was a transmission error
+	*/
+	#onCloseHandler = (hadTransmissionError) =>
 	{
-		this.clientSocket.write(httpResponseForClient);
-	}
+		if (hadTransmissionError)
+		{
+			console.log(`Wss closed with transmission error`);
+		}
 
-	onAppDataHandler(data)
-	{
-		this.sendClientData.call(this, data);
-	}
-
-	onAppCloseHandler()
-	{
-		this.endClient(CODE_NORMAL, CODE_BUF_NORMAL, false);
-	}
-
-	onAppErrorHandler(e)
-	{
-		console.error(`App Error on port ${this.port}: ${e.name} :: ${e.message}`);
-		console.error(e.stack);
+		appOnEndCallback();
 	}
 }
 
+/**
+* Helper function to unmask the data from the websocket as per RFC-6455
+*
+* @param data - The data to unmask
+* @param dataLength - The length of the data
+* @param dataMaskKey - The key used to mask/unmask the data
+* @return - The unmasked data
+*/
 function unmaskData(data, dataLength, dataMaskKey)
 {
 	var unmaskedData = Buffer.allocUnsafe(dataLength);
@@ -452,30 +481,39 @@ function unmaskData(data, dataLength, dataMaskKey)
 	return unmaskedData;
 }
 
-function generateFrame(isLastFrame, opCode, payloadLength, payload)
+/**
+* Helper function to generate a frame to send over the websocket as per RFC-6455
+*
+* @param isLastFrame - Whether or not this is the last frame in a sequence of frames
+* @param opCode - The operation code for this frame
+* @param payload - The actual payload to store in this frame
+* @return - A buffer containing the frame as bytes
+*/
+function generateFrame(isLastFrame, opCode, payload)
 {
-	const header = Buffer.allocUnsafe(2);
-	header.writeUInt8((opCode << 4) | (isLastFrame ? 0x01 : 0));
+	const payloadLength = payload.length;
+	var header = Buffer.alloc(2);
+	header.writeUInt8((isLastFrame ? 0x80 : 0x00) | opCode); // Fin bit to bit 7, bits 6-4 are 0, OpCode to bits 3-0
 
 	if (payloadLength > 65_535)
 	{
-		const payloadLengthBuf = Buffer.allocUnsafe(8);
-		payloadLengthBuf.writeBigUInt64BE(payloadLength);
+		const payloadLengthBuf = Buffer.alloc(8);
+		payloadLengthBuf.writeBigUInt64LE(payloadLength);
 
-		header.writeUInt8(254, 1);
+		header.writeUInt8(BUFFER_HEADER_LARGE_INDICATOR_VALUE, 1);
 		header = Buffer.concat([header, payloadLengthBuf], 10);
 	}
 	else if (payloadLength > 125)
 	{
-		const payloadLengthBuf = Buffer.allocUnsafe(2);
-		payloadLengthBuf.writeUInt16BE(payloadLength);
+		const payloadLengthBuf = Buffer.alloc(2);
+		payloadLengthBuf.writeUInt16LE(payloadLength);
 
-		header.writeUInt8(252, 1);
+		header.writeUInt8(BUFFER_HEADER_MEDIUM_INDICATOR_VALUE, 1);
 		header = Buffer.concat([header, payloadLengthBuf], 4);
 	}
 	else
 	{
-		header.writeUInt8(payloadLength << 1, 1);
+		header.writeUInt8(payloadLength, 1);
 	}
 
 	return Buffer.concat([header, payload]);
