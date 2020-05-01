@@ -2,6 +2,7 @@ const Crypto = require('crypto');
 const FileSystem = require('fs');
 const Http = require('http');
 const Path = require('path');
+const QueryString = require('querystring');
 
 const WssHandler = require('./WssHandler.js');
 const HttpResponseBuilder = require('./HttpResponseBuilder');
@@ -22,6 +23,7 @@ module.exports = class CincidialServer
 	#wssServer;
 
 	#originRegex;
+	#customHttpRequestHandlers;
 
 	/**
 	* Constructs a new CincidialServer, uses localhost
@@ -35,6 +37,7 @@ module.exports = class CincidialServer
 		this.#rootPathWithResources = rootPathWithResources;
 		this.#urlPathRoot = urlPathRoot;
 		this.#defaultPagePath = defaultPagePath;
+		this.#customHttpRequestHandlers = {};
 	}
 
 	/**
@@ -54,7 +57,7 @@ module.exports = class CincidialServer
 	* @param wssPort - The port the websocket server will be listening on (localhost used)
 	* @param origin - The server origin. Ex: http://www.xyz ; www.xyz is the origin
 	* @param onDataCallback - The callback to the app to make when a socket receives data. Ex: onData(id, data, sendBackCallback)
-	* @param onEndCallback - The callback to the app to make when a socket closes/timeouts. Ex: onEnd()
+	* @param onEndCallback - The callback to the app to make when a socket closes/timeouts. Ex: onEnd(id)
 	*/
 	startWssServer = (wssPort, origin, onDataCallback, onEndCallback) =>
 	{
@@ -67,6 +70,21 @@ module.exports = class CincidialServer
 	}
 
 	/**
+	* Adds a custom http get handler that can be called when:
+	*	- An http get is received
+	*	- The request part of the url, that is the part following the baseUrl (ex: in <>, www.xyz/root</REQUEST>) matches the value provided
+	*	- If the request part matches, but there is still more following that, the handler is only invoked if what follows is query
+	*		- Ex: www.xyz/root</REQUEST>?...
+	*
+	* @param pathAfterRoot - The request url path, ex: in <>, www.xyz/root</REQUEST>. Must include the first '/'
+	* @param handlerCallback - The callback to invoke when the request is made. handlerCallback(queryAsJson, res)
+	*/
+	addHttpGetHandler = (pathAfterRoot, handlerCallback) =>
+	{
+		this.#customHttpRequestHandlers[pathAfterRoot] = handlerCallback;
+	}
+
+	/**
 	* Handler for when the http server receives a connection
 	*
 	* @param req - The request for this connection
@@ -74,16 +92,35 @@ module.exports = class CincidialServer
 	*/
 	#onHttpConnection = (req, res) => 
 	{
-		const requestAction = req.url.substr(this.#urlPathRoot.length);
+		// Only handle GET requests
+		if (req.method == null || req.method.match(/^GET/) == null)
+		{
+			res.writeHead(405).end(); // Method not allowed code
+			console.log('Only GET requests are supported');
+			return;
+		}
+
+		const urlWithoutBase = req.url.substring(this.#urlPathRoot.length);
+		const indexOfQueryStart = urlWithoutBase.indexOf('?');
+		const requestAction = indexOfQueryStart === -1 ? urlWithoutBase : urlWithoutBase.substring(0, indexOfQueryStart);
 
 		if (requestAction.length == 0)
 		{
 			sendHttpFileResponse(res, this.#rootPathWithResources + this.#defaultPagePath, 'text/html');
 			return;
 		}
+		else if (this.#customHttpRequestHandlers[requestAction] != undefined)
+		{
+			const queryAsJson = indexOfQueryStart === -1 
+				? {} 
+				: QueryString.parse(urlWithoutBase.substring(indexOfQueryStart + 1));
+
+			this.#customHttpRequestHandlers[requestAction](queryAsJson, res);
+			return;
+		}
 
 		const fileRequestPath = `${this.#rootPathWithResources}${Path.sep}` + requestAction;
-		const fileExtension = Path.extname(req.url);
+		const fileExtension = Path.extname(requestAction);
 
 		if (fileExtension === '.html') sendHttpFileResponse(res, fileRequestPath, 'text/html');
 		else if (fileExtension === '.css') sendHttpFileResponse(res, fileRequestPath, 'text/css');
@@ -91,9 +128,7 @@ module.exports = class CincidialServer
 		else if (fileExtension === '.png') sendHttpFileResponse(res, fileRequestPath, 'image/png');
 		else
 		{
-			res.writeHead(404);
-			res.end();
-
+			res.writeHead(404).end();
 			console.log("Error, file request missing file ext");
 			return;
 		}
@@ -105,11 +140,7 @@ module.exports = class CincidialServer
 	* @param req - The request for this connection
 	* @param res - The response for this connection
 	*/
-	#onWssConnection = (req, res) => 
-	{
-		res.statusCode = 403; 
-		res.end();
-	}
+	#onWssConnection = (req, res) => { res.writeHead(403).end(); }
 
 	/**
 	* Handler for when the wss server receives a connectino upgrade request

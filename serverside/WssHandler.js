@@ -105,7 +105,7 @@ var appOnEndCallback;
 * Initializes the websocket connection handler
 *
 * @param onDataCallback - The callback to the app to make when a socket receives data. Ex: onData(data, sendCallback)
-* @param onEndCallback - The callback to the app to make when a socket closes/timeouts. Ex: onEnd()
+* @param onEndCallback - The callback to the app to make when a socket closes/timeouts. Ex: onEnd(id)
 */
 exports.init = (onDataCallback, onEndCallback) =>
 {
@@ -184,6 +184,15 @@ class WssConnection
 	#sendSocketData = (data) =>
 	{
 		if (this.#isInClosingState || this.#socket.destroyed) return;
+
+		if (typeof data === 'string')
+		{
+			data = Buffer.from(data, 'utf8');
+		}
+		else if (typeof data === 'object')
+		{
+			data = Buffer.from(JSON.stringify(data), 'utf8');
+		}
 
 		const frame = generateFrame(true, OP_CODE_TEXT, data);
 		if (!this.#socket.write(frame))
@@ -277,7 +286,7 @@ class WssConnection
 
 		if (this.#messageFrameCount >= MAX_FRAMES || this.#messageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
 		{
-			console.log("Error: Exceeded max datas or data");
+			console.log("Error: Exceeded max frames or data");
 			this.#endSocket(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
 			return;
 		}
@@ -313,7 +322,7 @@ class WssConnection
 			}
 
 			headerSize = BUFFER_HEADER_MEDIUM_SIZE;
-			acutalPayloadLength = data.readUInt16LE(2);
+			acutalPayloadLength = data.readUInt16BE(2);
 			dataMaskByteOffset = BUFFER_MEDIUM_DATA_MASK_OFFSET;
 		}
 		else if (payloadLengthSmall == BUFFER_HEADER_LARGE_INDICATOR_VALUE)
@@ -334,7 +343,7 @@ class WssConnection
 			}
 
 			headerSize = BUFFER_HEADER_LARGE_SIZE;
-			acutalPayloadLength = data.readBigUInt64LE(2);
+			acutalPayloadLength = data.readBigUInt64BE(2);
 			dataMaskByteOffset = BUFFER_LARGE_DATA_MASK_OFFSET;
 		}
 
@@ -443,6 +452,8 @@ class WssConnection
 	{
 		console.error(`Wss Error: ${e.name} :: ${e.message}`);
 		console.error(e.stack);
+
+		this.#closeSocket();
 	}
 
 	/**
@@ -457,7 +468,8 @@ class WssConnection
 			console.log(`Wss closed with transmission error`);
 		}
 
-		appOnEndCallback();
+		appOnEndCallback(this.#connectionIndex);
+		connections[this.#connectionIndex] = undefined;
 	}
 }
 
@@ -498,7 +510,7 @@ function generateFrame(isLastFrame, opCode, payload)
 	if (payloadLength > 65_535)
 	{
 		const payloadLengthBuf = Buffer.alloc(8);
-		payloadLengthBuf.writeBigUInt64LE(payloadLength);
+		payloadLengthBuf.writeBigUInt64BE(payloadLength);
 
 		header.writeUInt8(BUFFER_HEADER_LARGE_INDICATOR_VALUE, 1);
 		header = Buffer.concat([header, payloadLengthBuf], 10);
@@ -506,7 +518,7 @@ function generateFrame(isLastFrame, opCode, payload)
 	else if (payloadLength > 125)
 	{
 		const payloadLengthBuf = Buffer.alloc(2);
-		payloadLengthBuf.writeUInt16LE(payloadLength);
+		payloadLengthBuf.writeUInt16BE(payloadLength);
 
 		header.writeUInt8(BUFFER_HEADER_MEDIUM_INDICATOR_VALUE, 1);
 		header = Buffer.concat([header, payloadLengthBuf], 4);
