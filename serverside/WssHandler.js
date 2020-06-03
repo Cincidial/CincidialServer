@@ -39,15 +39,12 @@ const OP_CODE_PONG = 				0xA;
 // Specific Values for RFC-6455 header
 //////////////////////////////////////////////////////////////////
 
-const BUFFER_HEADER_SMALL_SIZE = 				6;
-const BUFFER_HEADER_MEDIUM_SIZE = 				8;
-const BUFFER_HEADER_LARGE_SIZE = 				14;
+const BUFFER_HEADER_SMALL_SIZE = 				2;
+const BUFFER_HEADER_MEDIUM_SIZE = 				4;
+const BUFFER_HEADER_LARGE_SIZE = 				10;
 const BUFFER_HEADER_MEDIUM_INDICATOR_VALUE = 	126;
 const BUFFER_HEADER_LARGE_INDICATOR_VALUE = 	127;
-
-const BUFFER_SMALL_DATA_MASK_OFFSET = 			2;
-const BUFFER_MEDIUM_DATA_MASK_OFFSET  = 		4;
-const BUFFER_LARGE_DATA_MASK_OFFSET  = 			10;
+const BUFFER_HEADER_MASK_SIZE = 				4;
 
 //////////////////////////////////////////////////////////////////
 // End Specific Values for RFC-6455 header
@@ -89,10 +86,23 @@ const CODE_BUF_UNEXPECTED_ERROR = 				Buffer.from('Unexpected error');
 //////////////////////////////////////////////////////////////////
 
 const MAX_FRAMES = 				100;
-const MAX_TOTAL_DATA_SIZE = 	1e6;
+const MAX_TOTAL_DATA_SIZE = 	1e9;
+const MAX_FRAME_SIZE = 			1e6;
 
 //////////////////////////////////////////////////////////////////
 // End Maximums
+//////////////////////////////////////////////////////////////////
+
+//////////////////////////////////////////////////////////////////
+// States
+//////////////////////////////////////////////////////////////////
+
+const STATE_HEADER = 			0;
+const STATE_MASK = 				1;
+const STATE_BODY = 				2;
+
+//////////////////////////////////////////////////////////////////
+// End States
 //////////////////////////////////////////////////////////////////
 
 var nextConnectionIndex = 0;
@@ -138,8 +148,15 @@ class WssConnection
 
 	#isUsingText;
 	#messageFrameCount;
-	#messageWithHeadersTotalSize;
 	#messageData;
+
+	#currentFrame;
+	#isCurrentFrameFin;
+	#currentFrameOpCode;
+	#currentFramePayloadSize;
+	#currentFrameHeaderSizeWithoutMask;
+	#currentFrameMaskKey;
+	#currentFrameState;
 
 	/**
 	* Constructs a new WssConnection object
@@ -157,7 +174,7 @@ class WssConnection
 		this.#pingData = null;
 
 		this.#resetSocketVariables();
-		this.#socket.on('data', this.#onDataHandler);
+		this.#socket.on('data', (data) => this.#onDataHandler(data, 0));
 		this.#socket.on('end', this.#onEndHandler);
 		this.#socket.on('error', this.#onErrorHandler);
 		this.#socket.on('close', this.#onCloseHandler);
@@ -170,8 +187,23 @@ class WssConnection
 	{
 		this.#isUsingText = false;
 		this.#messageFrameCount = 0;
-		this.#messageWithHeadersTotalSize = 0;
 		this.#messageData = Buffer.allocUnsafe(0);
+
+		this.#resetFrameVariables();
+	}
+
+	/**
+	* Resets the per frame variables
+	*/
+	#resetFrameVariables = () =>
+	{
+		this.#currentFrame = Buffer.allocUnsafe(0);
+		this.#isCurrentFrameFin = false;
+		this.#currentFrameOpCode = -1;
+		this.#currentFramePayloadSize = 0;
+		this.#currentFrameHeaderSizeWithoutMask = 0;
+		this.#currentFrameMaskKey = [];
+		this.#currentFrameState = STATE_HEADER;
 	}
 
 	/**
@@ -241,6 +273,8 @@ class WssConnection
 
 		if (!this.#socket.destroyed)
 		{
+			this.#resetFrameVariables();
+
 			var buf = Buffer.allocUnsafe(2); // 2 Is always length of code
 			buf.writeUInt16BE(code);
 			buf = Buffer.concat([buf, codeBuf], (2 + codeBuf.length));
@@ -268,173 +302,23 @@ class WssConnection
 	* Handles the data received event
 	*
 	* @param data - The data received
+	* @param dataIndex - The index the data should be accessed at to start. This is needed incase of a recursive call by an unrelated frame
 	*/
-	#onDataHandler = (data) =>
+	#onDataHandler = (data, dataIndex) =>
 	{
-		if (data.length < BUFFER_HEADER_SMALL_SIZE)
+		if (this.#currentFrameState == STATE_HEADER)
 		{
-			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-			return;
+			dataIndex = this.#processFrameHeaderState(data, dataIndex);
 		}
 
-		const opCode = data[0] & BIT_MASK_OP_CODE;
-		if (opCode == OP_CODE_TEXT || opCode == OP_CODE_BINARY || opCode == OP_CODE_CONTINUATION)
+		if (this.#currentFrameState == STATE_MASK)
 		{
-			this.#messageFrameCount++;
-			this.#messageWithHeadersTotalSize += data.length;
+			dataIndex = this.#processFrameMaskState(data, dataIndex);
 		}
 
-		if (this.#messageFrameCount >= MAX_FRAMES || this.#messageWithHeadersTotalSize >= MAX_TOTAL_DATA_SIZE)
+		if (this.#currentFrameState == STATE_BODY)
 		{
-			console.log("Error: Exceeded max frames or data");
-			this.#endSocket(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
-			return;
-		}
-
-		const hasRSV = (data[0] & BIT_MASK_ALL_RSV) !== 0;
-		if (hasRSV)
-		{
-			console.log("Error: has RSV");
-			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-			return;
-		}
-
-		const hasMask = (data[1] & BIT_MASK_MASK) !== 0;
-		if (!hasMask)
-		{
-			console.log("Error: does not have mask");
-			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-			return;
-		}
-
-		const payloadLengthSmall = data[1] & BIT_MASK_PAYLOAD_SMALL;
-		var headerSize = BUFFER_HEADER_SMALL_SIZE;
-		var acutalPayloadLength = payloadLengthSmall;
-		var dataMaskByteOffset = BUFFER_SMALL_DATA_MASK_OFFSET;
-
-		if (payloadLengthSmall == BUFFER_HEADER_MEDIUM_INDICATOR_VALUE)
-		{
-			if (data.length < BUFFER_HEADER_MEDIUM_SIZE)
-			{
-				console.log("Error: Claims medium buffer without proper size");
-				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-				return;
-			}
-
-			headerSize = BUFFER_HEADER_MEDIUM_SIZE;
-			acutalPayloadLength = data.readUInt16BE(2);
-			dataMaskByteOffset = BUFFER_MEDIUM_DATA_MASK_OFFSET;
-		}
-		else if (payloadLengthSmall == BUFFER_HEADER_LARGE_INDICATOR_VALUE)
-		{
-			if (data.length < BUFFER_HEADER_LARGE_SIZE)
-			{
-				console.log("Error: Claims large buffer without proper size");
-				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-				return;
-			}
-
-			const msbIsNotZero = (data[2] & BIT_MASK_PAYLOAD_LARGE_MSB) !== 0;
-			if (msbIsNotZero)
-			{
-				console.log("Error: Large buffer MSB is not zero");
-				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-				return;
-			}
-
-			headerSize = BUFFER_HEADER_LARGE_SIZE;
-			acutalPayloadLength = data.readBigUInt64BE(2);
-			dataMaskByteOffset = BUFFER_LARGE_DATA_MASK_OFFSET;
-		}
-
-		const isLastFrame = (data[0] & BIT_MASK_FIN) !== 0;
-		const applicationData = data.subarray(headerSize);
-
-		const dataMaskKey = [];
-		dataMaskKey[0] = data.readUInt8(dataMaskByteOffset);
-		dataMaskKey[1] = data.readUInt8(dataMaskByteOffset + 1);
-		dataMaskKey[2] = data.readUInt8(dataMaskByteOffset + 2);
-		dataMaskKey[3] = data.readUInt8(dataMaskByteOffset + 3);
-
-		if (opCode == OP_CODE_TEXT || opCode == OP_CODE_BINARY)
-		{
-			if (this.#messageFrameCount > 1)
-			{
-				console.log("Error: Text or Binary opcode found in non-first fragment");
-				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-				return;
-			}
-
-			this.#isUsingText = opCode == OP_CODE_TEXT;
-		}
-		else if (opCode == OP_CODE_CLOSE)
-		{
-			if (this.#isInClosingState)
-			{
-				this.#closeSocket();
-			}
-
-			if (applicationData.length > 0)
-			{
-				if (applicationData.length < 2)
-				{
-					console.log("Error: Claims error code in close frame, but no error code found");
-					this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-					return;
-				}
-
-				const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-				const code = unmaskedData.readUInt16BE(0);
-				const codeBuf = unmaskedData.subarray(2);
-
-				this.#endSocket(code, codeBuf, true);
-				return;
-			}
-
-			this.#endSocket(CODE_NORMAL, CODE_BUF_NORMAL, true);
-			return;
-		}
-		else if (opCode == OP_CODE_PING)
-		{
-			this.#sendPong(unmaskData(applicationData, acutalPayloadLength, dataMaskKey));
-			return;
-		}
-		else if (opCode == OP_CODE_PONG)
-		{
-			this.#isWaitingOnPong = false;
-
-			const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-			if (this.#pingData.compare(unmaskedData) != 0)
-			{
-				console.log("Error: PONG data does not match data sent in PING");
-				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-				return;
-			}
-
-			return;
-		}
-		else if (opCode != OP_CODE_CONTINUATION)
-		{
-			console.log("Error: OpCode not recognized");
-			this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-			return;
-		}
-
-		const unmaskedData = unmaskData(applicationData, acutalPayloadLength, dataMaskKey);
-		const totalLength = this.#messageData.length + acutalPayloadLength;
-		this.#messageData = Buffer.concat([this.#messageData, unmaskedData], totalLength);
-
-		if (isLastFrame) 
-		{
-			if (this.#isUsingText && this.#messageData.toString('utf8').search(/\uFFFD/) !== -1)
-			{
-				console.log("Error: Text frames with non utf8 data");
-				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
-				return;
-			}
-
-			appOnDataCallback(this.#connectionIndex, this.#messageData, this.#sendSocketData);
-			this.#resetSocketVariables();
+			this.#processFrameBodyState(data, dataIndex);
 		}
 	}
 
@@ -471,6 +355,270 @@ class WssConnection
 		appOnEndCallback(this.#connectionIndex);
 		connections[this.#connectionIndex] = undefined;
 	}
+
+	/**
+	* Processes the frame when it is in the header gathering state
+	*
+	* @param data - The data comprising the header or a part of it to be processed
+	* @param dataIndex - The index the data should be accessed at to start. This is needed incase of a recursive call by an unrelated frame
+	* @return - The index data shold next be accessed at
+	*/
+	#processFrameHeaderState = (data, dataIndex) =>
+	{
+		if (this.#currentFrame.length < BUFFER_HEADER_SMALL_SIZE)
+		{
+			var lengthToConcat = BUFFER_HEADER_SMALL_SIZE - this.#currentFrame.length;
+			if (lengthToConcat > data.length) lengthToConcat = data.length;
+
+			this.#currentFrame = Buffer.concat([this.#currentFrame, data.subarray(dataIndex, dataIndex + lengthToConcat)], this.#currentFrame.length + lengthToConcat);
+			dataIndex += lengthToConcat;
+		}
+
+		// This is not guranteed to be true after the above, the packet might be really messed up
+		if (this.#currentFrame.length == BUFFER_HEADER_SMALL_SIZE)
+		{
+			this.#isCurrentFrameFin = (this.#currentFrame[0] & BIT_MASK_FIN) !== 0;
+			this.#currentFrameOpCode = this.#currentFrame[0] & BIT_MASK_OP_CODE;
+			this.#currentFrameHeaderSizeWithoutMask = BUFFER_HEADER_SMALL_SIZE;
+
+			const isOpCodeTextOrBinary = this.#currentFrameOpCode == OP_CODE_TEXT || this.#currentFrameOpCode == OP_CODE_BINARY;
+			const isOpCodeControl = this.#currentFrameOpCode == OP_CODE_CLOSE || this.#currentFrameOpCode == OP_CODE_PING || this.#currentFrameOpCode == OP_CODE_PONG;
+			if (isOpCodeTextOrBinary || this.#currentFrameOpCode == OP_CODE_CONTINUATION)
+			{
+				if (isOpCodeTextOrBinary)
+				{
+					if (this.#messageFrameCount != 0)
+					{
+						console.log("Error: Text or Binary opcode found in non-first fragment");
+						this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+						return;
+					}
+
+					this.#isUsingText = this.#currentFrameOpCode == OP_CODE_TEXT;
+				}
+
+				this.#messageFrameCount++;
+				if (this.#messageFrameCount >= MAX_FRAMES)
+				{
+					console.log("Error: Exceeded max frames");
+					this.#endSocket(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+					return;
+				}
+			}
+			else if (!this.#isCurrentFrameFin && isOpCodeControl)
+			{
+				console.log("Error: Can not fragment control frames");
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+			else if (!isOpCodeControl)
+			{
+				console.log("Error: OpCode not recognized: " + this.#currentFrameOpCode);
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			const hasRSV = (this.#currentFrame[0] & BIT_MASK_ALL_RSV) !== 0;
+			if (hasRSV)
+			{
+				console.log("Error: has RSV");
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			const hasMask = (this.#currentFrame[1] & BIT_MASK_MASK) !== 0;
+			if (!hasMask)
+			{
+				console.log("Error: does not have mask");
+				this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+				return;
+			}
+
+			this.#currentFramePayloadSize = this.#currentFrame[1] & BIT_MASK_PAYLOAD_SMALL;
+		}
+
+		// This will not happen unless the above has happened in this or a previous call for this data set
+		const isMediumIndicator = this.#currentFramePayloadSize == BUFFER_HEADER_MEDIUM_INDICATOR_VALUE;
+		const isLargeIndicator = this.#currentFramePayloadSize == BUFFER_HEADER_LARGE_INDICATOR_VALUE;
+		if (isMediumIndicator|| isLargeIndicator)
+		{
+			var sizeToFind = isMediumIndicator ? BUFFER_HEADER_MEDIUM_SIZE : BUFFER_HEADER_LARGE_SIZE;
+			var lengthToConcat = sizeToFind - this.#currentFrame.length;
+			if (lengthToConcat > data.length - dataIndex) lengthToConcat = data.length - dataIndex;
+
+			this.#currentFrame = Buffer.concat([this.#currentFrame, data.subarray(dataIndex, dataIndex + lengthToConcat)], this.#currentFrame.length + lengthToConcat);
+			dataIndex += lengthToConcat;
+
+			if (this.#currentFrame.length == sizeToFind)
+			{
+				if (isMediumIndicator)
+				{
+					this.#currentFramePayloadSize = this.#currentFrame.readUInt16BE(2);
+				}
+				else if (isLargeIndicator)
+				{
+					const msbIsNotZero = (this.#currentFrame[2] & BIT_MASK_PAYLOAD_LARGE_MSB) !== 0;
+					if (msbIsNotZero)
+					{
+						console.log("Error: Large buffer MSB is not zero");
+						this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+						return;
+					}
+
+					this.#currentFramePayloadSize = this.#currentFrame.readBigUInt64BE(2);
+					if (this.#currentFramePayloadSize >= MAX_FRAME_SIZE)
+					{
+						console.log("Error: Frame too large");
+						this.#endSocket(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+						return;
+					}
+
+					this.#currentFramePayloadSize = Number(this.#currentFramePayloadSize);
+				}
+
+				this.#currentFrameHeaderSizeWithoutMask = sizeToFind;
+				this.#currentFrameState = STATE_MASK;
+			}
+		}
+		else
+		{
+			this.#currentFrameState = STATE_MASK;
+		}
+
+		return dataIndex;
+	}
+
+	/**
+	* Processes the frame when it is in the mask gathering state
+	*
+	* @param data - The data comprising the mask or a part of it to be processed
+	* @param dataIndex - The index the data should be accessed at to start
+	* @return - The index data shold next be accessed at
+	*/
+	#processFrameMaskState = (data, dataIndex) =>
+	{
+		if (this.#currentFrame.length < this.#currentFrameHeaderSizeWithoutMask + BUFFER_HEADER_MASK_SIZE)
+		{
+			var lengthToConcat = BUFFER_HEADER_MASK_SIZE - (this.#currentFrame.length - this.#currentFrameHeaderSizeWithoutMask);
+			if (lengthToConcat > data.length - dataIndex) lengthToConcat = data.length - dataIndex;
+
+			this.#currentFrame = Buffer.concat([this.#currentFrame, data.subarray(dataIndex, dataIndex + lengthToConcat)], this.#currentFrame.length + lengthToConcat);
+			dataIndex += lengthToConcat;
+		}
+
+		if (this.#currentFrame.length == this.#currentFrameHeaderSizeWithoutMask + BUFFER_HEADER_MASK_SIZE)
+		{
+			this.#currentFrameMaskKey[0] = this.#currentFrame.readUInt8(this.#currentFrameHeaderSizeWithoutMask);
+			this.#currentFrameMaskKey[1] = this.#currentFrame.readUInt8(this.#currentFrameHeaderSizeWithoutMask + 1);
+			this.#currentFrameMaskKey[2] = this.#currentFrame.readUInt8(this.#currentFrameHeaderSizeWithoutMask + 2);
+			this.#currentFrameMaskKey[3] = this.#currentFrame.readUInt8(this.#currentFrameHeaderSizeWithoutMask + 3);
+			this.#currentFrameState = STATE_BODY;
+		}
+
+		return dataIndex;
+	}
+
+	/**
+	* Processes the frame when it is in the body gathering state
+	*
+	* @param data - The data comprising the body or a part of it to be processed
+	* @param dataIndex - The index the data should be accessed at to start
+	*/
+	#processFrameBodyState = (data, dataIndex) =>
+	{
+		// Note: it will at least be sizeWithoutMask and MASK_SIZE at this point
+		if (this.#currentFrame.length < this.#currentFrameHeaderSizeWithoutMask + BUFFER_HEADER_MASK_SIZE + this.#currentFramePayloadSize)
+		{
+			var lengthToConcat = this.#currentFramePayloadSize - (this.#currentFrame.length - this.#currentFrameHeaderSizeWithoutMask - BUFFER_HEADER_MASK_SIZE);
+			if (lengthToConcat > data.length - dataIndex) lengthToConcat = data.length - dataIndex;
+
+			this.#currentFrame = Buffer.concat([this.#currentFrame, data.subarray(dataIndex, dataIndex + lengthToConcat)], this.#currentFrame.length + lengthToConcat);
+			dataIndex += lengthToConcat;
+		}
+
+		if (this.#currentFrame.length == this.#currentFrameHeaderSizeWithoutMask + BUFFER_HEADER_MASK_SIZE + this.#currentFramePayloadSize)
+		{
+			const payloadStartIndex = this.#currentFrameHeaderSizeWithoutMask + BUFFER_HEADER_MASK_SIZE;
+			const frameData = unmaskData(this.#currentFrame.subarray(payloadStartIndex), this.#currentFramePayloadSize, this.#currentFrameMaskKey);
+
+			if (this.#currentFrameOpCode == OP_CODE_CLOSE)
+			{
+				if (this.#isInClosingState)
+				{
+					this.#closeSocket();
+				}
+
+				if (frameData.length > 0)
+				{
+					if (frameData.length < 2)
+					{
+						console.log("Error: Claims error code in close frame, but no error code found");
+						this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+						return;
+					}
+
+					const code = frameData.readUInt16BE(0);
+					const codeBuf = frameData.subarray(2);
+
+					this.#endSocket(code, codeBuf, true);
+					return;
+				}
+
+				this.#endSocket(CODE_NORMAL, CODE_BUF_NORMAL, true);
+				return;
+			}
+			else if (this.#currentFrameOpCode == OP_CODE_PING)
+			{
+				this.#sendPong(frameData);
+				return;
+			}
+			else if (this.#currentFrameOpCode == OP_CODE_PONG)
+			{
+				this.#isWaitingOnPong = false;
+
+				if (this.#pingData.compare(frameData) != 0)
+				{
+					console.log("Error: PONG data does not match data sent in PING");
+					this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+					return;
+				}
+
+				return;
+			}
+
+			const totalLength = this.#messageData.length + this.#currentFramePayloadSize;
+			if (totalLength >= MAX_TOTAL_DATA_SIZE)
+			{
+				console.log("Error: Exceeded max data size");
+				this.#endSocket(CODE_GENERIC_POLICY_VIOLATION, CODE_BUF_GENERIC_POLICY_VIOLATION, false);
+				return;
+			}
+			this.#messageData = Buffer.concat([this.#messageData, frameData], totalLength);
+
+			if (this.#isCurrentFrameFin) 
+			{
+				if (this.#isUsingText && this.#messageData.toString('utf8').search(/\uFFFD/) !== -1)
+				{
+					console.log("Error: Text frames with non utf8 data");
+					this.#endSocket(CODE_PROTOCOL_ERROR, CODE_BUF_PROTOCOL_ERROR, false);
+					return;
+				}
+
+				appOnDataCallback(this.#connectionIndex, this.#messageData, this.#sendSocketData);
+				this.#resetSocketVariables();
+			}
+			else
+			{
+				this.#resetFrameVariables();
+			}
+
+			// This is for the case when one TCP packet contains multiple unrelated ws frames. (The condition means we are not at the end of the data yet)
+			if (dataIndex != data.length)
+			{
+				this.#onDataHandler(data, dataIndex);
+			}
+		}
+	}
 }
 
 /**
@@ -504,7 +652,7 @@ function unmaskData(data, dataLength, dataMaskKey)
 function generateFrame(isLastFrame, opCode, payload)
 {
 	const payloadLength = payload.length;
-	var header = Buffer.alloc(2);
+	var header = Buffer.alloc(BUFFER_HEADER_SMALL_SIZE);
 	header.writeUInt8((isLastFrame ? 0x80 : 0x00) | opCode); // Fin bit to bit 7, bits 6-4 are 0, OpCode to bits 3-0
 
 	if (payloadLength > 65_535)
@@ -513,7 +661,7 @@ function generateFrame(isLastFrame, opCode, payload)
 		payloadLengthBuf.writeBigUInt64BE(payloadLength);
 
 		header.writeUInt8(BUFFER_HEADER_LARGE_INDICATOR_VALUE, 1);
-		header = Buffer.concat([header, payloadLengthBuf], 10);
+		header = Buffer.concat([header, payloadLengthBuf], BUFFER_HEADER_LARGE_SIZE);
 	}
 	else if (payloadLength > 125)
 	{
@@ -521,7 +669,7 @@ function generateFrame(isLastFrame, opCode, payload)
 		payloadLengthBuf.writeUInt16BE(payloadLength);
 
 		header.writeUInt8(BUFFER_HEADER_MEDIUM_INDICATOR_VALUE, 1);
-		header = Buffer.concat([header, payloadLengthBuf], 4);
+		header = Buffer.concat([header, payloadLengthBuf], BUFFER_HEADER_MEDIUM_SIZE);
 	}
 	else
 	{
