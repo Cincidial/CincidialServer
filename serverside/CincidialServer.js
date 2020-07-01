@@ -122,16 +122,22 @@ module.exports = class CincidialServer
 		const fileRequestPath = `${this.#rootPathWithResources}${Path.sep}` + requestAction;
 		const fileExtension = Path.extname(requestAction);
 
-		if (fileExtension === '.html') sendHttpFileResponse(res, fileRequestPath, 'text/html');
-		else if (fileExtension === '.css') sendHttpFileResponse(res, fileRequestPath, 'text/css');
-		else if (fileExtension === '.js') sendHttpFileResponse(res, fileRequestPath, 'application/javascript');
-		else if (fileExtension === '.png') sendHttpFileResponse(res, fileRequestPath, 'image/png');
+		var mimeType;
+
+		// Once there gets to be more of these use a dictionary
+		if (fileExtension === '.html') mimeType = 'text/html';
+		else if (fileExtension === '.css') mimetype = 'text/css';
+		else if (fileExtension === '.js') mimetype = 'application/javascript';
+		else if (fileExtension === '.png') mimetype = 'image/png';
+		else if (fileExtension === '.wav') mimetype = 'audio/wav';
 		else
 		{
 			res.writeHead(404).end();
 			console.log("Error, file request missing file ext");
 			return;
 		}
+
+		sendHttpFileResponse(res, fileRequestPath, );
 	}
 
 	/**
