@@ -126,10 +126,10 @@ module.exports = class CincidialServer
 
 		// Once there gets to be more of these use a dictionary
 		if (fileExtension === '.html') mimeType = 'text/html';
-		else if (fileExtension === '.css') mimetype = 'text/css';
-		else if (fileExtension === '.js') mimetype = 'application/javascript';
-		else if (fileExtension === '.png') mimetype = 'image/png';
-		else if (fileExtension === '.wav') mimetype = 'audio/wav';
+		else if (fileExtension === '.css') mimeType = 'text/css';
+		else if (fileExtension === '.js') mimeType = 'application/javascript';
+		else if (fileExtension === '.png') mimeType = 'image/png';
+		else if (fileExtension === '.wav') mimeType = 'audio/wav';
 		else
 		{
 			res.writeHead(404).end();
