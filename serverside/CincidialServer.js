@@ -137,7 +137,7 @@ module.exports = class CincidialServer
 			return;
 		}
 
-		sendHttpFileResponse(res, fileRequestPath, );
+		sendHttpFileResponse(res, fileRequestPath, mimeType);
 	}
 
 	/**
