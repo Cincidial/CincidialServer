@@ -130,6 +130,7 @@ module.exports = class CincidialServer
 		else if (fileExtension === '.js') mimeType = 'application/javascript';
 		else if (fileExtension === '.png') mimeType = 'image/png';
 		else if (fileExtension === '.wav') mimeType = 'audio/wav';
+		else if (fileExtension === '.mp3') mimeType = 'audio/mpeg';
 		else
 		{
 			res.writeHead(404).end();
