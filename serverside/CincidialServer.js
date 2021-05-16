@@ -85,6 +85,33 @@ module.exports = class CincidialServer
 	}
 
 	/**
+	* Sends a file in response to an http request
+	*
+	* @param res - The response this will be sent over
+	* @param path - The path to the file
+	* @param mimetype - The mime type to use
+	*/
+	sendHttpFileResponse = (res, path, mimetype) =>
+	{
+		FileSystem.readFile(path, function(error, fileResponse)
+		{
+			if(error)
+			{
+				res.writeHead(404);
+				console.log("Error reading file in file response:\n" + error);
+			}
+			else
+			{
+				res.stausCode = 200;
+				res.setHeader('Content-Type', mimetype);
+				res.write(fileResponse);
+			}
+
+			res.end();
+		});
+	}
+
+	/**
 	* Handler for when the http server receives a connection
 	*
 	* @param req - The request for this connection
@@ -106,7 +133,7 @@ module.exports = class CincidialServer
 
 		if (requestAction.length == 0)
 		{
-			sendHttpFileResponse(res, this.#rootPathWithResources + this.#defaultPagePath, 'text/html');
+			this.sendHttpFileResponse(res, this.#rootPathWithResources + this.#defaultPagePath, 'text/html');
 			return;
 		}
 		else if (this.#customHttpRequestHandlers[requestAction] != undefined)
@@ -138,7 +165,7 @@ module.exports = class CincidialServer
 			return;
 		}
 
-		sendHttpFileResponse(res, fileRequestPath, mimeType);
+		this.sendHttpFileResponse(res, fileRequestPath, mimeType);
 	}
 
 	/**
@@ -206,31 +233,4 @@ module.exports = class CincidialServer
 		WssHandler.trackConnection(socket);
 		socket.write(responseBuilder.toHttpResponseString());
 	}
-}
-
-/**
-* Sends a file in response to an http request
-*
-* @param res - The response this will be sent over
-* @param path - The path to the file
-* @param mimetype - The mime type to use
-*/
-function sendHttpFileResponse(res, path, mimetype)
-{
-	FileSystem.readFile(path, function(error, fileResponse)
-	{
-		if(error)
-		{
-			res.writeHead(404);
-			console.log("Error reading file in file response:\n" + error);
-		}
-		else
-		{
-			res.stausCode = 200;
-			res.setHeader('Content-Type', mimetype);
-			res.write(fileResponse);
-		}
-
-		res.end();
-	});
 }
